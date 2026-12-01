@@ -8,6 +8,9 @@ import re
 h = open('index.html', encoding='utf-8').read()
 h = h.replace('<link rel="stylesheet" href="css/style.css">', '<style>\n' + open('css/style.css', encoding='utf-8').read() + '\n</style>')
 h = re.sub(r'<script src="(js/[\w.]+)"></script>', lambda m: '<script>\n' + open(m.group(1), encoding='utf-8').read() + '\n</script>', h)
+from urllib.parse import quote
+fav = open('icons/favicon.svg', encoding='utf-8').read().strip()
+h = h.replace('href="icons/favicon.svg"', 'href="data:image/svg+xml,' + quote(fav, safe=' =:/') + '"')
 open('dist/rain-or-not.html', 'w', encoding='utf-8').write(h)
 PY
 echo "built dist/rain-or-not.html"

@@ -26,7 +26,7 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .hero{text-align:center;padding:32px max(5vw,16px) 28px;border-bottom:1px solid var(--line);
   background:radial-gradient(1200px 400px at 20% -10%,#1e2a5a 0,transparent 60%),radial-gradient(900px 300px at 90% 0,#16305a 0,transparent 60%),var(--bg2)}
 .logo{width:52px;height:52px;margin:0 auto 12px;border-radius:14px;background:#1d3a6e;display:grid;place-items:center;color:#60a5fa;border:1px solid #2c4f8f}
-.logo svg{width:28px;height:28px}
+.logo svg{width:40px;height:27px}
 .hero h1{font-size:clamp(32px,5vw,42px);font-weight:500;line-height:1.1}
 .hero .lead{font-weight:700;margin:12px 0 6px}
 .hero .sub{color:var(--mute);max-width:600px;margin:12px auto 0}
