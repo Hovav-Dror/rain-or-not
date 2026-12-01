@@ -125,13 +125,24 @@
     return { cls: 'v-wet', t: 'תירטבו' };
   }
 
+  const HOURLY_KEY = 'rn:hourlyOpen';
+  function hourlyPref() { try { return localStorage.getItem(HOURLY_KEY) !== '0'; } catch (e) { return true; } }
+  // Remember the user's choice from a click on the summary (not from re-renders, which also fire "toggle").
+  document.addEventListener('click', e => {
+    const sm = e.target.closest('#fc-out details.hourly > summary'); if (!sm) return;
+    const willOpen = !sm.parentElement.open;
+    try { localStorage.setItem(HOURLY_KEY, willOpen ? '1' : '0'); } catch (err) { /* private mode: just not remembered */ }
+  });
+
   function renderResults() {
     const out = R.$('#fc-out');
     R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
     if (!data) return;
     const ms = R.activeModels();
     // Keep the hourly sections the user opened open across re-renders.
-    const openWin = new Set(Array.from(out.querySelectorAll('.wcard')).filter(c => c.querySelector('details[open]')).map(c => +c.dataset.wi));
+    // Hourly detail: open by default; closing it is remembered. A card already on screen keeps its own state.
+    const shown = new Map(Array.from(out.querySelectorAll('.wcard')).map(c => [+c.dataset.wi, !!c.querySelector('details.hourly[open]')]));
+    const isOpen = wi => shown.has(wi) ? shown.get(wi) : hourlyPref();
     const tcharts = [];
     const skill = R.store.get('skill:' + R.locKey(R.state.loc), null);
     const thr = R.settings.threshold;
@@ -256,7 +267,7 @@
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
-        <details class="hourly"${openWin.has(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
+        <details class="hourly"${isOpen(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
           <div class="hview">${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
           ${hView !== 'rain' && hours > 1 ? `<div class="hview">${R.legend(ms.map(m => ({ name: m.code, color: m.color })))}</div><div class="chartbox tchart" data-wi="${wi}" style="margin:0 12px 6px"></div>` : ''}
           <div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${hoursHead}</tr></thead><tbody>${body}</tbody></table></div>
