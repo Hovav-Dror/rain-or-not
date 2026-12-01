@@ -44,6 +44,7 @@
     const res = await loading; loading = null;
     const ok = res.filter(([, j]) => j);
     if (!ok.length) { out.innerHTML = R.errorBox('מפות הגשם זמינות רק באתר numbersguys.com/weather.'); return; }
+    ok.forEach(([, j]) => { if (j.enc === 'rle10' && !j._dec) { j.p = j.p.map(unrle); j._dec = true; } });
     const t0 = Math.min(...ok.map(([, j]) => hours(j.time0)));
     data = { t0, models: ok.map(([m, j]) => ({ m, j, off: hours(j.time0) - t0, n: j.p[0].length })), issued: ok[0][1].issued };
     data.max = Math.max(...data.models.map(x => x.off + x.n));
@@ -52,6 +53,8 @@
     render();
   };
 
+  /* server/grid-collect.py compacts each series: n >= 0 -> n tenths of a mm; -k -> k dry hours; null -> no value */
+  const unrle = arr => { const out = []; for (const v of arr) { if (v == null) out.push(null); else if (v < 0) for (let i = 0; i < -v; i++) out.push(0); else out.push(v / 10); } return out; };
   /* hours since 1970 for a local "YYYY-MM-DDTHH:00" key, treated as naive (fine for 6-hour steps) */
   const hours = k => Date.parse(k.slice(0, 13) + ':00:00Z') / 36e5;
   const keyOf = h => new Date((data.t0 + h) * 36e5).toISOString().slice(0, 13);

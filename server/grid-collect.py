@@ -7,7 +7,9 @@ model instead of asking Open-Meteo for every point themselves.
 
 Writes DATA/public/grid/<model>.json (served at /weather/ims/grid/):
   {"issued", "lats": [...], "lons": [...], "time0": "YYYY-MM-DDTHH:00" (local, Asia/Jerusalem),
-   "p": [[hourly mm for point 0], [point 1], ...]}   points in row-major order: lats outer, lons inner.
+   "enc": "rle10", "p": [[point 0], [point 1], ...]}   points in row-major order: lats outer, lons inner.
+Each point is its hourly series, compacted because most hours are dry (nginx doesn't gzip JSON here):
+  n >= 0 -> one hour of n tenths of a mm;  -k -> k dry hours;  null -> no value.
 Precipitation at hour T is the total for the hour ending at T (Open-Meteo's convention).
 Data: Open-Meteo (CC BY 4.0). Python 3 standard library only.
 """
@@ -37,6 +39,17 @@ def save(path, obj):
     os.replace(tmp, path)
 
 
+def rle10(vals):
+    out = []
+    for v in vals:
+        if v is None: out.append(None)
+        elif round(v * 10) == 0:
+            if out and isinstance(out[-1], int) and out[-1] < 0: out[-1] -= 1
+            else: out.append(-1)
+        else: out.append(round(v * 10))
+    return out
+
+
 def main():
     pts = [(a, b) for a in LATS for b in LONS]
     issued = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
@@ -53,7 +66,8 @@ def main():
         p = [[None if v is None else round(v, 1) for v in r['hourly']['precipitation'][start:]] for r in res]
         while p and all(row and row[-1] is None for row in p):  # trailing hours beyond the model's range
             for row in p: row.pop()
-        save(f'{DATA}/public/grid/{m}.json', {'issued': issued, 'lats': LATS, 'lons': LONS, 'time0': times[start], 'p': p})
+        save(f'{DATA}/public/grid/{m}.json', {'issued': issued, 'lats': LATS, 'lons': LONS, 'time0': times[start],
+                                              'enc': 'rle10', 'p': [rle10(row) for row in p]})
         time.sleep(20)  # Open-Meteo counts each point as a call (600 a minute)
     print('grid:', issued)
 
