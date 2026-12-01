@@ -155,7 +155,7 @@
     // One entry per lead, so a forecast window 3 days away is judged by how models did 3 days ahead.
     const byLead = res.byLead.map(B => {
       const l = leader(B, res.ms);
-      return { best: l && l.clear ? l.id : null, calib: B.calib, nModels: B.calMs.length };
+      return { best: l && l.ids.length ? l.ids : null, calib: B.calib, nModels: B.calMs.length };
     });
     R.store.set('skill:' + R.locKey(R.state.loc), {
       v: 2, byLead, calib: L1.calib, nModels: L1.calMs.length,
@@ -165,17 +165,11 @@
   }
 
   /**
-   * Best model on contested days at one lead, and whether its lead over the runner-up is clear.
-   * Compares the two on the same days: b = days only the leader got right, c = days only the
-   * runner-up got right. With no real difference b and c are a coin flip, so the gap must exceed
-   * about two standard deviations (b - c >= 2·√(b + c)) to count as clear.
+   * Is model a better than model r on contested days? Compares them on the same days:
+   * b = days only a got right, c = days only r got right. With no real difference b and c are a
+   * coin flip, so the gap must exceed about two standard deviations (b - c >= 2·√(b + c)).
    */
-  function leader(B, ms) {
-    const cand = ms.map((m, k) => ({ id: m.id, k, s: B.st[m.id] })).filter(x => x.s.contN >= 5)
-      .sort((a, b) => b.s.cont - a.s.cont);
-    if (!cand.length) return null;
-    const [a, r] = cand;
-    if (!r) return { id: a.id, clear: false };
+  function pair(B, a, r) {
     let b = 0, c = 0;
     B.contested.forEach(x => {
       const va = x.vals[a.k], vr = x.vals[r.k];
@@ -183,7 +177,27 @@
       const tw = x.t >= res.thr, okA = (va >= res.thr) === tw, okR = (vr >= res.thr) === tw;
       if (okA && !okR) b++; else if (okR && !okA) c++;
     });
-    return { id: a.id, runner: r.id, b, c, clear: b + c >= 4 && b - c >= 2 * Math.sqrt(b + c) };
+    return { b, c, clear: b + c >= 4 && b - c >= 2 * Math.sqrt(b + c) };
+  }
+
+  /**
+   * The leading model(s) on contested days at one lead. `ids` gets a ★ in the forecast:
+   * one model that clearly beats every other, or two that are close to each other but each
+   * clearly beat all the rest. Anything less clear-cut gets no star.
+   */
+  function leader(B, ms) {
+    const cand = ms.map((m, k) => ({ id: m.id, k, s: B.st[m.id] })).filter(x => x.s.contN >= 5)
+      .sort((a, b) => b.s.cont - a.s.cont);
+    if (!cand.length) return null;
+    const [a, r] = cand;
+    if (!r) return { id: a.id, ids: [], clear: false };
+    const p = pair(B, a, r);
+    const out = { id: a.id, runner: r.id, b: p.b, c: p.c, ids: [] };
+    const rest = cand.slice(2);
+    if (p.clear) out.ids = [a.id];
+    else if (rest.length && rest.every(x => pair(B, a, x).clear && pair(B, r, x).clear)) out.ids = [a.id, r.id];
+    out.clear = out.ids.length > 0;
+    return out;
   }
 
   const bar = (v, max, color) => `<span class="bar"><i style="width:${v == null ? 0 : Math.max(1, 100 * v / max)}%;${color ? 'background:' + color : ''}"></i></span>`;
@@ -204,9 +218,12 @@
     const lead1 = leader(B, ms);
     const nameOf = id => ms.find(m => m.id === id).he;
     const horizon = lead === 0 ? 'להיום' : lead === 1 ? 'למחר' : `ל-${lead} ימים קדימה`;
-    const caveat = !lead1 || !lead1.runner ? '' : lead1.clear
+    const caveat = !lead1 || !lead1.runner ? ''
+      : lead1.ids.length === 1
       ? `<p class="small">★ הפער מהמודל ה${R.esc(nameOf(lead1.runner))} גדול מספיק כדי לא להיות מקרי, ולכן בלשונית ״תחזית״ המודל ה${R.esc(nameOf(lead1.id))} מסומן בכוכב בתחזיות ${horizon}.</p>`
-      : `<p class="small">הפער מהמודל ה${R.esc(nameOf(lead1.runner))} קטן מכדי לקבוע, והוא עשוי להיות מקרי: בימים שרק אחד מהשניים צדק, ה${R.esc(nameOf(lead1.id))} צדק ${lead1.b} פעמים וה${R.esc(nameOf(lead1.runner))} ${lead1.c}. לכן אין כוכב בתחזיות ${horizon}.</p>`;
+      : lead1.ids.length === 2
+      ? `<p class="small">★ בין ה${R.esc(nameOf(lead1.id))} ל${R.esc(nameOf(lead1.runner))} אין מנצח ברור (${lead1.b} מול ${lead1.c} בימים שרק אחד מהם צדק), אבל שניהם עדיפים על שאר המודלים בפער שקשה להסביר במקריות. לכן בלשונית ״תחזית״ שניהם מסומנים בכוכב בתחזיות ${horizon}.</p>`
+      : `<p class="small">הפער מהמודל ה${R.esc(nameOf(lead1.runner))} קטן מכדי לקבוע, והוא עשוי להיות מקרי: בימים שרק אחד מהשניים צדק, ה${R.esc(nameOf(lead1.id))} צדק ${lead1.b} פעמים וה${R.esc(nameOf(lead1.runner))} ${lead1.c}. גם יחד הם לא עדיפים בבירור על כל השאר, ולכן אין כוכב בתחזיות ${horizon}.</p>`;
 
     // lead curve
     const met = METRICS[metric];

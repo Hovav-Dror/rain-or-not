@@ -133,6 +133,7 @@ select:focus,input:focus{outline:2px solid var(--acc);outline-offset:1px}
 .star{color:#fbbf24;margin-inline-end:3px}
 .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;white-space:nowrap}
 .mcard .pill{display:block}
+.mcard .pill small{font-weight:500;opacity:.85}
 .ens,.ctx{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);font-size:14px}
 .ctx{color:var(--mute)}
 .ctx>span{white-space:nowrap}.ctx b{color:var(--ink)}

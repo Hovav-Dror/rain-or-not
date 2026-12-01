@@ -159,13 +159,18 @@
       // a window 3 days away uses how the models did 3 days ahead. Older saved results lack per-lead data.
       const lead = Math.min(7, Math.max(0, R.daysBetween(R.todayStr(), w.date)));
       const sk = skill && skill.v === 2 ? skill.byLead[lead] : null;
-      const best = sk && sk.best && rows.some(r => r.m.id === sk.best) ? sk.best : null;
+      // One or two starred models (older saved results hold a single id).
+      const best = (sk && sk.best ? [].concat(sk.best) : []).filter(id => rows.some(r => r.m.id === id));
       let calib = '';
       if (sk && sk.calib && sk.nModels === avail.length && avail.length === ms.length) {
         const c = sk.calib[wet];
         if (c && c[1] >= 4) calib = ` · בעבר, כש-${wet} מתוך ${avail.length} צפו גשם, ירד גשם ב-<b>${R.pct(c[0], c[1])}</b> מהמקרים (${c[1]} ימים)`;
       }
-      const starNote = best ? `<p class="muted small starnote">★ המודל ה${R.esc(R.modelById(best).he)} צדק כאן יותר מהאחרים בימים שבהם המודלים חלקו, בתחזיות שפורסמו ${R.esc(R.leadLabel(lead))}.</p>` : '';
+      const starNote = best.length === 1
+        ? `<p class="muted small starnote">★ המודל ה${R.esc(R.modelById(best[0]).he)} צדק כאן יותר מהאחרים בימים שבהם המודלים חלקו, בתחזיות שפורסמו ${R.esc(R.leadLabel(lead))}.</p>`
+        : best.length === 2
+        ? `<p class="muted small starnote">★ המודלים ה${R.esc(R.modelById(best[0]).he)} וה${R.esc(R.modelById(best[1]).he)} צדקו כאן יותר מהאחרים בימים שבהם המודלים חלקו, בתחזיות שפורסמו ${R.esc(R.leadLabel(lead))}. ביניהם אין מנצח ברור.</p>`
+        : '';
 
       const ens = R.ENSEMBLES.map(e => ({ e, r: ensembleProb(data.ens[e.id], e.id, w) })).filter(x => x.r);
       let ctxLine = '';
@@ -184,10 +189,16 @@
 
       const cards = rows.map(r => `
         <div class="mcard ${r.total != null && r.total >= thr ? 'wet' : ''}">
-          <div class="mname">${r.m.id === best ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
+          <div class="mname">${best.includes(r.m.id) ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
           <div class="mcode">${R.esc(r.m.code)}</div>
           <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
-          <div class="pill ${R.iClass(r.total == null ? null : Math.max(...r.vals.filter(x => x != null)))}">${r.err ? 'שגיאה' : r.total == null ? 'מחוץ לטווח' : R.iLabel(Math.max(...r.vals.filter(x => x != null)))}</div>
+          ${(() => {
+            // The pill describes intensity: the rainiest single hour in the window, not the total above it.
+            if (r.err) return '<div class="pill na">שגיאה</div>';
+            if (r.total == null) return '<div class="pill na">מחוץ לטווח</div>';
+            const peak = Math.max(...r.vals.filter(x => x != null));
+            return `<div class="pill ${R.iClass(peak)}" title="השעה הגשומה ביותר בחלון: ${R.fmtMM(peak)} מ״מ">${peak < 0.05 ? '' : '<small>שיא: </small>'}${R.iLabel(peak)}</div>`;
+          })()}
         </div>`).join('');
 
       const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('') + (hView === 'rain' ? '' : '<th><span class="mh"><b>חציון</b><small>המודלים</small></span></th>');
