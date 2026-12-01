@@ -27,14 +27,20 @@
       const iw = W - m.l - m.r, ih = H - m.t - m.b;
       const all = opts.series.flatMap(s => s.values).filter(v => v != null);
       if (opts.ref && opts.ref.value != null) all.push(opts.ref.value);
-      const yMax = opts.yMax != null ? opts.yMax : niceMax(Math.max(...all, 0.1) * 1.08);
+      let yMin = 0, yMax;
+      if (opts.yAuto) {
+        // Temperature-style axis: whole-degree range around the data, at least 4 units tall.
+        const lo = Math.min(...all), hi = Math.max(...all);
+        const st = Math.max(1, Math.ceil((hi - lo + 2) / 4));   // whole-degree gridline step, 4 bands
+        yMin = Math.round((lo + hi) / 2 - 2 * st); yMax = yMin + 4 * st;
+      } else yMax = opts.yMax != null ? opts.yMax : niceMax(Math.max(...all, 0.1) * 1.08);
       const n = opts.x.length;
       const X = i => m.l + (n === 1 ? iw / 2 : i * iw / (n - 1));
-      const Y = v => m.t + ih - (Math.min(v, yMax) / yMax) * ih;
+      const Y = v => m.t + ih - ((Math.min(Math.max(v, yMin), yMax) - yMin) / (yMax - yMin)) * ih;
       const fmt = opts.yFmt || (v => +v.toFixed(2));
       let s = '';
       for (let k = 0; k <= 4; k++) {
-        const v = yMax * k / 4, y = Y(v);
+        const v = yMin + (yMax - yMin) * k / 4, y = Y(v);
         s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y}" y2="${y}" class="grid"/>`;
         s += `<text x="${m.l - 8}" y="${y + 4}" text-anchor="end" class="ax">${R.esc(fmt(v))}</text>`;
       }

@@ -4,6 +4,8 @@
   const F = R.forecast = {};
   let windows = [];
   let data = null, loadedFor = null, loading = null;
+  let hView = 'rain'; // hourly detail view: rain | temp | feel
+  const HVIEWS = { rain: 'גשם', temp: 'טמפרטורה', feel: 'מורגש' };
 
   function defaultWindow() {
     const h = R.nowHour();
@@ -29,6 +31,10 @@
       changed();
     });
     R.$('#fc-refresh').addEventListener('click', () => load(true));
+    R.$('#fc-out').addEventListener('click', e => {
+      const b = e.target.closest('[data-hview]'); if (!b) return;
+      hView = b.dataset.hview; renderResults();
+    });
     R.onLoc(() => { if (R.currentTab === 'forecast') load(); else loadedFor = null; });
   };
   F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey()) load(); else renderResults(); };
@@ -123,6 +129,9 @@
     R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
     if (!data) return;
     const ms = R.activeModels();
+    // Keep the hourly sections the user opened open across re-renders.
+    const openWin = new Set(Array.from(out.querySelectorAll('.wcard')).filter(c => c.querySelector('details[open]')).map(c => +c.dataset.wi));
+    const tcharts = [];
     const skill = R.store.get('skill:' + R.locKey(R.state.loc), null);
     const thr = R.settings.threshold;
     out.innerHTML = windows.map((w, wi) => {
@@ -131,8 +140,17 @@
         const ser = j && !j._error ? R.series(j, 'precipitation', m.id) : null;
         const vals = R.windowVals(ser, w.date, w.from, w.to);
         const s = R.sumVals(vals, false);
-        return { m, ser, vals, ...s, err: j && j._error };
+        const tser = j && !j._error ? R.series(j, 'temperature_2m', m.id) : null;
+        const aser = j && !j._error ? R.series(j, 'apparent_temperature', m.id) : null;
+        return { m, ser, vals, ...s, err: j && j._error,
+          tvals: R.windowVals(tser, w.date, w.from, w.to), avals: R.windowVals(aser, w.date, w.from, w.to) };
       });
+      // Typical temperature per hour = median of the models, so one outlier model doesn't skew it.
+      const medT = rows[0].tvals.map((_, i) => R.median(rows.map(r => r.tvals[i])));
+      const medA = rows[0].avals.map((_, i) => R.median(rows.map(r => r.avals[i])));
+      const rng = a => { const v = a.filter(x => x != null); return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+      const tR = rng(medT), aR = rng(medA);
+      const span = r => Math.round(r[0]) === Math.round(r[1]) ? R.fmtT(r[0]) : `${Math.round(r[0])}°–${R.fmtT(r[1])}`;
       const avail = rows.filter(r => r.total != null);
       const wet = avail.filter(r => r.total >= thr).length;
       const v = verdict(wet, avail.length);
@@ -153,7 +171,9 @@
         const gv = R.windowVals(R.series(data.ctx, 'wind_gusts_10m', ''), w.date, w.from, w.to).filter(x => x != null);
         const pv = R.windowVals(R.series(data.ctx, 'precipitation_probability', ''), w.date, w.from, w.to).filter(x => x != null);
         const parts = [];
-        if (tv.length) parts.push(`טמפ׳ <b>${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b>`);
+        if (tR) parts.push(`טמפ׳ <b dir="ltr">${span(tR)}</b>`);
+        else if (tv.length) parts.push(`טמפ׳ <b dir="ltr">${span([Math.min(...tv), Math.max(...tv)])}</b>`);
+        if (aR) parts.push(`מורגש <b dir="ltr">${span(aR)}</b>`);
         if (gv.length) parts.push(`משבי רוח עד <b>${Math.round(Math.max(...gv))}</b> קמ״ש`);
         if (pv.length) parts.push(`הסתברות גשם (תחזית משולבת) עד <b>${Math.round(Math.max(...pv))}%</b>`);
         ctxLine = parts.map(p => `<span>${p}</span>`).join('');
@@ -167,12 +187,21 @@
           <div class="pill ${R.iClass(r.total == null ? null : Math.max(...r.vals.filter(x => x != null)))}">${r.err ? 'שגיאה' : r.total == null ? 'מחוץ לטווח' : R.iLabel(Math.max(...r.vals.filter(x => x != null)))}</div>
         </div>`).join('');
 
-      const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('');
+      const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('') + (hView === 'rain' ? '' : '<th><span class="mh"><b>חציון</b><small>המודלים</small></span></th>');
       let body = '';
+      const tKey = hView === 'temp' ? 'tvals' : 'avals', tMed = hView === 'temp' ? medT : medA;
       for (let h = w.from; h < w.to; h++) {
-        body += `<tr><th>${R.hh(h)}</th>${rows.map(r => { const x = r.vals[h - w.from]; return `<td class="${R.iClass(x)}">${R.fmtMM(x)}</td>`; }).join('')}</tr>`;
+        const i = h - w.from;
+        body += hView === 'rain'
+          ? `<tr><th>${R.hh(h)}</th>${rows.map(r => { const x = r.vals[i]; return `<td class="${R.iClass(x)}">${R.fmtMM(x)}</td>`; }).join('')}</tr>`
+          : `<tr><th>${R.hh(h)}</th>${rows.map(r => `<td>${R.fmtT(r[tKey][i])}</td>`).join('')}<td><b>${R.fmtT(tMed[i])}</b></td></tr>`;
       }
-      body += `<tr class="tot"><th>סה״כ</th>${rows.map(r => `<td>${R.fmtMM(r.total)}</td>`).join('')}</tr>`;
+      if (hView === 'rain') body += `<tr class="tot"><th>סה״כ</th>${rows.map(r => `<td>${R.fmtMM(r.total)}</td>`).join('')}</tr>`;
+      const seg = `<div class="seg" role="group" aria-label="מה להציג">${Object.entries(HVIEWS).map(([k, t]) =>
+        `<button type="button" data-hview="${k}" class="${k === hView ? 'on' : ''}" aria-pressed="${k === hView}">${t}</button>`).join('')}</div>`;
+      if (hView !== 'rain' && hours > 1) tcharts.push({ wi, x: Array.from({ length: hours }, (_, i) => R.hh(w.from + i)),
+        series: rows.map(r => ({ name: r.m.code, color: r.m.color, values: r[tKey] })) });
+      const tNote = hView === 'feel' ? '<p class="muted small">״מורגש״ משקלל טמפרטורה, לחות, רוח ושמש: כמה חם או קר זה מרגיש בחוץ.</p>' : '';
 
       // Full-day strip so the user can see whether shifting the activity helps.
       const strip = rows.map(r => `<div class="srow"><span>${R.esc(r.m.code)}</span><div class="scells">${
@@ -194,11 +223,14 @@
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
-        <details class="hourly"><summary>פירוט שעתי ויום מלא</summary>
+        <details class="hourly"${openWin.has(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
+          <div class="hview">${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
+          ${hView !== 'rain' && hours > 1 ? `<div class="hview">${R.legend(ms.map(m => ({ name: m.code, color: m.color })))}</div><div class="chartbox tchart" data-wi="${wi}" style="margin:0 12px 6px"></div>` : ''}
           <div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${hoursHead}</tr></thead><tbody>${body}</tbody></table></div>
-          <div class="strip"><p class="strip-t">כל היום (החלון שלכם מסומן)</p><div class="srow"><span></span><div class="ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>${strip}</div>
+          ${hView === 'rain' ? `<div class="strip"><p class="strip-t">כל היום (החלון שלכם מסומן)</p><div class="srow"><span></span><div class="ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>${strip}</div>` : `<div class="hview">${tNote}</div>`}
         </details>
       </article>`;
     }).join('');
+    tcharts.forEach(c => R.lineChart(out.querySelector(`.tchart[data-wi="${c.wi}"]`), { x: c.x, series: c.series, yAuto: true, yFmt: v => Math.round(v) + '°' }));
   }
 })(window.R);

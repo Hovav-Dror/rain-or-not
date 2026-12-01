@@ -3,7 +3,7 @@
   'use strict';
   const P = (name, region, lat, lon) => ({ name, region, lat, lon });
   R.PLACES = [
-    P('תל אביב-יפו', 'מרכז', 32.0853, 34.7818), P('ירושלים', 'ירושלים', 31.7683, 35.2137), P('חיפה', 'צפון', 32.7940, 34.9896),
+    P('תל אביב-יפו', 'מרכז', 32.0853, 34.7818), P('רמת אביב', 'תל אביב', 32.1130, 34.8040),P('ירושלים', 'ירושלים', 31.7683, 35.2137), P('חיפה', 'צפון', 32.7940, 34.9896),
     P('באר שבע', 'דרום', 31.2520, 34.7915), P('רמת השרון', 'מרכז', 32.1461, 34.8394), P('הרצליה', 'מרכז', 32.1663, 34.8433),
     P('רעננה', 'מרכז', 32.1848, 34.8713), P('כפר סבא', 'מרכז', 32.1750, 34.9070), P('הוד השרון', 'מרכז', 32.1500, 34.8880),
     P('פתח תקווה', 'מרכז', 32.0840, 34.8878), P('ראש העין', 'מרכז', 32.0956, 34.9566), P('רמת גן', 'מרכז', 32.0684, 34.8248),
@@ -71,5 +71,69 @@
     });
     list.addEventListener('mousedown', e => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
     input.addEventListener('blur', () => setTimeout(close, 120));
+    initFavs();
   };
+
+  /* ---------- favourites, home place and "my location" (saved in this browser only) ---------- */
+  const same = (a, b) => !!a && !!b && R.locKey(a) === R.locKey(b);
+  const plain = l => ({ name: l.name, region: l.region || '', lat: +l.lat, lon: +l.lon });
+  R.favs = () => R.store.get('favs', []);
+  R.homeLoc = () => R.store.get('home', null);
+
+  function initFavs() {
+    const favBtn = R.$('#fav-btn'), homeBtn = R.$('#home-btn'), geoBtn = R.$('#geo-btn'), box = R.$('#loc-favs');
+    const draw = () => {
+      const cur = R.state.loc, favs = R.favs(), home = R.homeLoc();
+      const isFav = favs.some(f => same(f, cur)), isHome = same(home, cur);
+      favBtn.textContent = isFav ? '★ במועדפים' : '☆ הוספה למועדפים';
+      favBtn.setAttribute('aria-pressed', isFav);
+      favBtn.classList.toggle('on', isFav);
+      homeBtn.textContent = isHome ? '🏠 נפתח בכל כניסה' : '🏠 פתיחה תמיד במקום הזה';
+      homeBtn.classList.toggle('on', isHome);
+      homeBtn.setAttribute('aria-pressed', isHome);
+      box.hidden = !favs.length;
+      box.innerHTML = favs.length ? '<span class="muted small">מועדפים:</span>' + favs.map((f, i) =>
+        `<button type="button" class="chip${same(f, cur) ? ' on' : ''}" data-fav="${i}">${same(f, home) ? '🏠 ' : ''}${R.esc(f.name)}</button>`).join('') : '';
+    };
+    favBtn.addEventListener('click', () => {
+      const cur = R.state.loc, favs = R.favs();
+      const i = favs.findIndex(f => same(f, cur));
+      if (i >= 0) {
+        favs.splice(i, 1);
+        if (same(R.homeLoc(), cur)) R.store.set('home', null);
+        R.toast('הוסר מהמועדפים');
+      } else { favs.push(plain(cur)); R.toast('נוסף למועדפים'); }
+      R.store.set('favs', favs); draw(); R.syncURL();
+    });
+    homeBtn.addEventListener('click', () => {
+      const cur = R.state.loc;
+      if (same(R.homeLoc(), cur)) { R.store.set('home', null); R.toast('המקום כבר לא נפתח אוטומטית'); draw(); R.syncURL(); return; }
+      R.store.set('home', plain(cur));
+      const favs = R.favs();
+      if (!favs.some(f => same(f, cur))) { favs.unshift(plain(cur)); R.store.set('favs', favs); }
+      R.toast(cur.name + ' ייפתח בכל כניסה לאתר');
+      draw(); R.syncURL();
+    });
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-fav]'); if (!b) return;
+      const f = R.favs()[+b.dataset.fav]; if (f) R.setLoc(plain(f));
+    });
+    geoBtn.addEventListener('click', () => {
+      if (!navigator.geolocation) { R.toast('הדפדפן לא תומך באיתור מיקום'); return; }
+      geoBtn.disabled = true; geoBtn.textContent = '📍 מאתר…';
+      const done = () => { geoBtn.disabled = false; geoBtn.textContent = '📍 המיקום שלי'; };
+      navigator.geolocation.getCurrentPosition(p => {
+        done();
+        // Rounded to ~1 km: finer than any model grid, and keeps shared links from revealing an exact address.
+        const lat = Math.round(p.coords.latitude * 100) / 100, lon = Math.round(p.coords.longitude * 100) / 100;
+        const near = R.PLACES.map(pl => ({ pl, d: Math.hypot(pl.lat - lat, (pl.lon - lon) * 0.85) })).sort((a, b) => a.d - b.d)[0];
+        R.setLoc({ name: 'המיקום שלי', region: near && near.d < 0.06 ? 'ליד ' + near.pl.name : '', lat, lon });
+      }, err => {
+        done();
+        R.toast(err.code === 1 ? 'אין הרשאה למיקום. אפשר לחפש ישוב בתיבת החיפוש.' : 'לא התקבל מיקום. אפשר לחפש ישוב בתיבת החיפוש.');
+      }, { timeout: 12000, maximumAge: 10 * 60e3 });
+    });
+    R.onLoc(draw);
+    draw();
+  }
 })(window.R);

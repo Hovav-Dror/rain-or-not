@@ -14,15 +14,22 @@
     if (p.get('bt')) out.bt = wp(p.get('bt'));
     return out;
   }
-  R.syncURL = function () {
-    const l = R.state.loc;
+  /** Query string for the current view. The address bar leaves out the home place, so a bookmark or
+   *  autocompleted address keeps opening at home; the share link (full=true) always names the place. */
+  R.viewQuery = function (full) {
+    const l = R.state.loc, home = R.store.get('home', null);
     const p = new URLSearchParams();
     p.set('tab', R.currentTab);
-    p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
-    if (l.region) p.set('region', l.region);
+    if (full || !home || R.locKey(home) !== R.locKey(l)) {
+      p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
+      if (l.region) p.set('region', l.region);
+    }
     if (R.currentTab === 'forecast') p.set('w', R.forecast.getWindows().map(w => `${w.date}_${w.from}_${w.to}`).join(','));
     if (R.currentTab === 'backtest') { const b = R.backtest.params(); p.set('bt', `${b.date}_${b.from}_${b.to}`); }
-    try { history.replaceState(null, '', '?' + p.toString()); } catch (e) { /* file:// in some browsers */ }
+    return '?' + p.toString();
+  };
+  R.syncURL = function () {
+    try { history.replaceState(null, '', R.viewQuery(false)); } catch (e) { /* file:// in some browsers */ }
   };
 
   R.go = function (tab) {
@@ -54,14 +61,18 @@
     });
     R.$('#share').addEventListener('click', async () => {
       R.syncURL();
-      try { await navigator.clipboard.writeText(location.href); R.toast('הקישור הועתק'); }
+      const link = location.origin + location.pathname + R.viewQuery(true);
+      try { await navigator.clipboard.writeText(link); R.toast('הקישור הועתק'); }
       catch (e) { R.toast('העתיקו את הכתובת משורת הדפדפן'); }
     });
   }
 
   document.addEventListener('DOMContentLoaded', () => {
     const u = readURL();
+    // A link that names a place wins (shared links); otherwise the saved home place; otherwise the last place used.
+    const home = R.store.get('home', null);
     if (u.loc) R.state.loc = u.loc;
+    else if (home && isFinite(home.lat) && isFinite(home.lon)) R.state.loc = home;
     R.initPlaces();
     initSettings();
     R.forecast.init(u.windows);
@@ -70,5 +81,6 @@
     R.$$('[data-tab]').forEach(b => b.addEventListener('click', () => R.go(b.dataset.tab)));
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
     R.go(u.tab || 'forecast');
+    R.onLoc(() => R.syncURL());
   });
 })(window.R);

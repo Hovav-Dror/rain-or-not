@@ -3,7 +3,12 @@
   'use strict';
   const B = R.backtest = {};
   const MAX_LEAD = 7;
+  const VARS = ['precipitation', 'temperature_2m', 'apparent_temperature'];
   let last = null;
+  let tView = 'temp';    // temperature section: temp | feel
+  let hView = 'rain';    // hourly detail: rain | temp | feel
+  const seg = (attr, cur, opts) => `<div class="seg" role="group">${Object.entries(opts).map(([k, t]) =>
+    `<button type="button" ${attr}="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${t}</button>`).join('')}</div>`;
 
   B.init = function (p) {
     const y = R.addDays(R.todayStr(), -1);
@@ -21,6 +26,13 @@
       R.$('#bt-from').value = f; R.$('#bt-to').value = t;
     }));
     R.$('#bt-out').addEventListener('change', e => { if (e.target.id === 'bt-lead' && last) renderHourly(+e.target.value); });
+    R.$('#bt-out').addEventListener('click', e => {
+      if (!last) return;
+      const t = e.target.closest('[data-tview]'), h = e.target.closest('[data-bhview]');
+      const mark = (sel, v) => R.$('#bt-out').querySelectorAll(sel).forEach(b => { const on = b.getAttribute(sel.slice(1, -1)) === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+      if (t) { tView = t.dataset.tview; mark('[data-tview]', tView); renderTemp(); }
+      if (h) { hView = h.dataset.bhview; mark('[data-bhview]', hView); renderHourly(+R.$('#bt-lead').value); }
+    });
     R.onLoc(() => { R.$('#bt-out').innerHTML = ''; last = null; });
   };
   function fixHours(which) {
@@ -45,20 +57,24 @@
     out.innerHTML = R.loading('מושך את התחזיות שפורסמו לפני ' + R.fullDate(date) + '…');
     try {
       const [prev, truthJ] = await Promise.all([
-        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, date, MAX_LEAD), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, date, date, truthId), { ttl: 36e5 }).catch(e => ({ _error: e.message }))
+        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, date, MAX_LEAD, VARS), { ttl: 36e5 })])),
+        R.fetchJSON(R.api.archive(loc, date, date, truthId, VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message }))
       ]);
-      // forecasts[model][lead] = {vals,total}
+      // forecasts[model][lead] = {vals,total,tvals,avals}
       const fc = {};
       ms.forEach(m => {
         fc[m.id] = [];
+        const j = prev[m.id] && !prev[m.id]._error ? prev[m.id] : null;
+        const at = (v, L) => R.windowVals(j ? R.series(j, L ? v + '_previous_day' + L : v, m.id) : null, date, from, to);
         for (let L = 0; L <= MAX_LEAD; L++) {
-          const ser = prev[m.id] && !prev[m.id]._error ? R.series(prev[m.id], L ? 'precipitation_previous_day' + L : 'precipitation', m.id) : null;
-          const vals = R.windowVals(ser, date, from, to);
-          fc[m.id][L] = { vals, total: R.sumVals(vals, true).total };
+          const vals = at('precipitation', L);
+          fc[m.id][L] = { vals, total: R.sumVals(vals, true).total, tvals: at('temperature_2m', L), avals: at('apparent_temperature', L) };
         }
       });
-      let truth = { vals: R.windowVals(truthJ && !truthJ._error ? R.series(truthJ, 'precipitation', truthId) : null, date, from, to) };
+      const tj = truthJ && !truthJ._error ? truthJ : null;
+      const tvals = R.windowVals(tj ? R.series(tj, 'temperature_2m', truthId) : null, date, from, to);
+      const avals = R.windowVals(tj ? R.series(tj, 'apparent_temperature', truthId) : null, date, from, to);
+      let truth = { vals: R.windowVals(tj ? R.series(tj, 'precipitation', truthId) : null, date, from, to) };
       truth.total = R.sumVals(truth.vals, true).total;
       truth.src = R.TRUTH_SOURCES.find(t => t.id === truthId).he;
       truth.kind = 'obs';
@@ -71,6 +87,7 @@
           truth = { vals: truth.vals, total: med, src: 'קירוב: חציון תחזיות המודלים מאותו יום (נתוני אמת עדיין לא זמינים)', kind: 'proxy' };
         }
       }
+      truth.tvals = tvals; truth.avals = avals;
       const errs = ms.filter(m => prev[m.id] && prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
       last = { date, from, to, ms, fc, truth, errs };
       render();
@@ -159,16 +176,66 @@
       </section>
 
       <section class="card">
+        <div class="row-between"><h3 class="ch">טמפרטורה: מה נחזה מול מה היה</h3>${seg('data-tview', tView, { temp: 'טמפרטורה', feel: 'מורגש' })}</div>
+        <div id="bt-temp"></div>
+      </section>
+
+      <section class="card">
         <div class="row-between"><h3 class="ch">פירוט שעתי</h3>
+          ${seg('data-bhview', hView, { rain: 'גשם', temp: 'טמפרטורה', feel: 'מורגש' })}
           <label class="inline">ריצה: <select id="bt-lead">${Array.from({ length: MAX_LEAD + 1 }, (_, L) => `<option value="${L}"${L === 1 ? ' selected' : ''}>${R.esc(R.leadLabel(L))}</option>`).join('')}</select></label></div>
         <div id="bt-hourly"></div>
       </section>`;
+    renderTemp();
     R.lineChart(R.$('#bt-chart'), { x: xl, series, ref: truth.total != null ? { value: truth.total, label: 'בפועל ' + R.fmtMM(truth.total) + ' מ״מ' } : null, yFmt: v => +v.toFixed(1) });
     renderHourly(1);
   }
 
+  /* Hourly error of a forecast against what happened, averaged over the window's hours. */
+  const tErr = (vals, actual) => R.mean(vals.map((v, i) => v == null || actual[i] == null ? null : Math.abs(v - actual[i])));
+  const errCls = e => e == null ? '' : e < 1 ? 'dgood' : e < 2 ? 'dok' : 'dbad';
+
+  function renderTemp() {
+    const { ms, fc, truth } = last;
+    const key = tView === 'temp' ? 'tvals' : 'avals';
+    const act = truth[key] || [], has = act.some(v => v != null);
+    const av = act.filter(v => v != null);
+    let best = null;
+    const rows = [];
+    for (let L = MAX_LEAD; L >= 0; L--) {
+      rows.push(`<tr><th>${R.esc(R.leadLabel(L))}</th>${ms.map(m => {
+        const f = fc[m.id][L][key], mean = R.mean(f), e = has ? tErr(f, act) : null;
+        if (L === 1 && e != null && (!best || e < best.e)) best = { m, e };
+        return `<td class="tcell">${R.fmtT(mean)}${e == null ? '' : `<small class="${errCls(e)}">סטייה ${e.toFixed(1)}°</small>`}</td>`;
+      }).join('')}</tr>`);
+    }
+    R.$('#bt-temp').innerHTML = `
+      <p>${has ? `בפועל: <b>ממוצע ${R.fmtT(R.mean(av))}</b>, בין <span dir="ltr">${R.fmtT(Math.min(...av))}</span> ל-<span dir="ltr">${R.fmtT(Math.max(...av))}</span>
+        <span class="muted small">(${R.esc(R.TRUTH_SOURCES.find(t => t.id === R.$('#bt-truth').value).he)})</span>`
+        : '<span class="muted">אין עדיין נתוני אמת לטמפרטורה בתאריך הזה (ERA5 מתעדכן בעיכוב של כ-5 ימים). מוצגות רק התחזיות.</span>'}</p>
+      ${best ? `<p class="small">הכי קרוב בתחזית מיום לפני: <b>${R.esc(best.m.he)}</b> <small>${R.esc(best.m.code)}</small>, עם סטייה ממוצעת של ${best.e.toFixed(1)}° לשעה.</p>` : ''}
+      <div class="scroll"><table class="htable bt">
+        <thead><tr><th>מתי פורסם</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.join('')}</tbody></table></div>
+      <p class="muted small">בכל תא: ממוצע הטמפרטורה ${tView === 'feel' ? 'המורגשת ' : ''}שנחזתה לחלון${has ? ', ומתחתיו בכמה מעלות התחזית טעתה בממוצע בכל שעה' : ''}.
+        ${tView === 'feel' ? '״מורגש״ משקלל טמפרטורה, לחות, רוח ושמש.' : ''} ״בפועל״ הוא ממוצע של משבצת ברוחב קילומטרים ולא תחנת מדידה, ולכן ייתכן הבדל של מעלה או שתיים.</p>`;
+  }
+
   function renderHourly(L) {
     const { from, to, ms, fc, truth } = last;
+    if (hView !== 'rain') {
+      const key = hView === 'temp' ? 'tvals' : 'avals', act = truth[key] || [];
+      const hasA = act.some(v => v != null);
+      let tb = '';
+      for (let h = from; h < to; h++) {
+        const i = h - from;
+        tb += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = fc[m.id][L][key][i]; const d = v == null || act[i] == null ? null : Math.abs(v - act[i]);
+          return `<td class="${errCls(d)}">${R.fmtT(v)}</td>`; }).join('')}${hasA ? `<td class="truthc"><b>${R.fmtT(act[i])}</b></td>` : ''}</tr>`;
+      }
+      R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}${hasA ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${tb}</tbody></table></div>
+        ${hasA ? '<p class="muted small">צבע המספר: ירוק = פחות ממעלה מהאמת, כתום = עד 2 מעלות, אדום = יותר.</p>' : ''}`;
+      return;
+    }
     const hasT = truth.vals.some(v => v != null);
     let body = '';
     for (let h = from; h < to; h++) {

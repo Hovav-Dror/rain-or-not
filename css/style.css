@@ -55,6 +55,16 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 #loc-list li{display:flex;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer}
 #loc-list li span{color:var(--mute);font-size:13px}
 #loc-list li.act,#loc-list li:hover{background:var(--line2)}
+.loc-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.loc-acts .btn.on{border-color:var(--acc);color:#bfdbfe}
+.loc-acts .btn:disabled{opacity:.6;cursor:wait}
+.favs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:999px;padding:2px;background:var(--bg2);font-size:13px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:999px;cursor:pointer;color:var(--mute);white-space:nowrap}
+.seg button.on{background:var(--acc);color:#fff}
+.tcell small{display:block;color:var(--mute);font-size:11px;line-height:1.2}
+.dgood{color:#4ade80}.dok{color:var(--warn)}.dbad{color:#f87171}
+.hview{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:0 18px 10px}
 .settings{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .settings summary{cursor:pointer;color:var(--mute);font-size:14px}
 .set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:12px;align-items:end}

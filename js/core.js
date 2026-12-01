@@ -67,6 +67,9 @@ window.R = window.R || {};
   /* ---------- formatting ---------- */
   R.esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   R.fmtMM = v => v == null || isNaN(v) ? '–' : v < 0.05 ? '0' : v < 10 ? v.toFixed(1) : v.toFixed(0);
+  R.fmtT = v => v == null || isNaN(v) ? '–' : Math.round(v) + '°';
+  R.mean = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+  R.median = a => { const v = a.filter(x => x != null).sort((x, y) => x - y); if (!v.length) return null; const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
   R.pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
   R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 1 ? 'i1' : v < 5 ? 'i2' : v < 15 ? 'i3' : 'i4';
   R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 1 ? 'טפטוף' : v < 5 ? 'גשם קל' : v < 15 ? 'גשם' : 'גשם חזק';
@@ -113,14 +116,14 @@ window.R = window.R || {};
   const q = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   const ll = loc => ({ latitude: loc.lat.toFixed(4), longitude: loc.lon.toFixed(4), timezone: R.TZ });
   R.api = {
-    forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
+    forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation,temperature_2m,apparent_temperature', models: model, forecast_days: 16 }),
     context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m', forecast_days: 16 }),
     ensemble: (loc, model) => 'https://ensemble-api.open-meteo.com/v1/ensemble?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
-    previous: (loc, model, start, end, maxLead) => 'https://previous-runs-api.open-meteo.com/v1/forecast?' + q({
+    previous: (loc, model, start, end, maxLead, vars = ['precipitation']) => 'https://previous-runs-api.open-meteo.com/v1/forecast?' + q({
       ...ll(loc), models: model, start_date: start, end_date: end,
-      hourly: ['precipitation'].concat(Array.from({ length: maxLead }, (_, i) => 'precipitation_previous_day' + (i + 1))).join(',')
+      hourly: vars.flatMap(v => [v].concat(Array.from({ length: maxLead }, (_, i) => v + '_previous_day' + (i + 1)))).join(',')
     }),
-    archive: (loc, start, end, model) => 'https://archive-api.open-meteo.com/v1/archive?' + q({ ...ll(loc), hourly: 'precipitation', models: model, start_date: start, end_date: end }),
+    archive: (loc, start, end, model, vars = ['precipitation']) => 'https://archive-api.open-meteo.com/v1/archive?' + q({ ...ll(loc), hourly: vars.join(','), models: model, start_date: start, end_date: end }),
     geocode: name => 'https://geocoding-api.open-meteo.com/v1/search?' + q({ name, count: 10, language: 'he', countryCode: 'IL', format: 'json' })
   };
 
