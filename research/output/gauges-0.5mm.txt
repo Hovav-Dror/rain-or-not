@@ -1,0 +1,73 @@
+threshold 0.5 mm, UTC days, winters Feb 2024 - Mar 2026
+
+station        lead truth  days cont    ECMWF     GFS    ICON     GEM  ARPEGE   best   b:c     p
+צפת (כנען)     L0  gauge  426  119      61%     53%     48%     54%     52%   ECMWF  40:31  0.342
+צפת (כנען)     L0  era5   426  119      70%     60%     48%     61%     57%   ECMWF  41:30  0.235
+צפת (כנען)     L1  gauge  438  137      62%     58%     55%     53%     57%   ECMWF  37:32  0.630
+צפת (כנען)     L1  era5   438  137      68%     64%     45%     61%     58%   ECMWF  37:32  0.630
+צפת (כנען)     L3  gauge  436  135      64%     55%     56%     45%     61%   ECMWF  36:32  0.716
+צפת (כנען)     L3  era5   436  135      70%     64%     57%     55%     54%   ECMWF  34:26  0.366
+צפת (כנען)     L5  gauge  434  140      52%     56%     59%     49%       -    ICON  32:29  0.798
+צפת (כנען)     L5  era5   434  140      58%     62%     51%     57%       -     GFS  40:34  0.561
+חיפה           L0  gauge  420  107      73%     63%     42%     54%     65%   ECMWF  27:19  0.302
+חיפה           L0  era5   420  107      64%     64%     48%     54%     65%  ARPEGE  21:20  1.000
+חיפה           L1  gauge  432  115      70%     62%     48%     66%     67%   ECMWF  30:27  0.791
+חיפה           L1  era5   432  115      70%     60%     50%     57%     65%   ECMWF  31:26  0.597
+חיפה           L3  gauge  430  129      75%     63%     51%     57%     63%   ECMWF  31:15  0.026
+חיפה           L3  era5   430  129      77%     64%     50%     58%     61%   ECMWF  31:15  0.026
+חיפה           L5  gauge  428  134      64%     60%     53%     57%       -   ECMWF  35:29  0.532
+חיפה           L5  era5   428  134      64%     60%     50%     59%       -   ECMWF  35:29  0.532
+בית דגן        L0  gauge  426   94      69%     51%     62%     55%     64%   ECMWF  20:15  0.500
+בית דגן        L0  era5   426   94      76%     57%     51%     43%     64%   ECMWF  23:12  0.090
+בית דגן        L1  gauge  438   99      66%     59%     60%     56%     62%   ECMWF  26:22  0.665
+בית דגן        L1  era5   438   99      72%     63%     49%     43%     54%   ECMWF  26:17  0.222
+בית דגן        L3  gauge  436  108      69%     58%     61%     58%     55%   ECMWF  28:19  0.243
+בית דגן        L3  era5   436  108      70%     59%     58%     56%     56%   ECMWF  29:17  0.104
+בית דגן        L5  gauge  434  117      55%     61%     64%     54%       -    ICON  30:26  0.689
+בית דגן        L5  era5   434  117      59%     56%     56%     55%       -   ECMWF  31:28  0.795
+נתב״ג          L0  gauge  422  112      62%     66%     61%     50%     61%     GFS  26:22  0.665
+נתב״ג          L0  era5   422  112      62%     58%     65%     53%     65%    ICON  25:25  1.000
+נתב״ג          L1  gauge  434  103      67%     63%     52%     44%     61%   ECMWF  27:23  0.672
+נתב״ג          L1  era5   434  103      61%     67%     62%     55%     65%     GFS  21:19  0.875
+נתב״ג          L3  gauge  432  101      62%     62%     62%     47%     63%  ARPEGE  24:23  1.000
+נתב״ג          L3  era5   432  101      61%     63%     71%     53%     60%    ICON  29:21  0.322
+נתב״ג          L5  gauge  430  121      58%     65%     66%     49%       -    ICON  28:27  1.000
+נתב״ג          L5  era5   430  121      60%     59%     63%     52%       -    ICON  33:29  0.704
+באר שבע        L0  gauge  427   68      63%     59%     59%     57%     47%   ECMWF  14:11  0.690
+באר שבע        L0  era5   427   68      62%     72%     69%     59%     51%     GFS  14:12  0.845
+באר שבע        L1  gauge  439   82      67%     55%     57%     50%     56%   ECMWF  25:17  0.280
+באר שבע        L1  era5   439   82      68%     71%     61%     51%     62%     GFS  19:17  0.868
+באר שבע        L3  gauge  437  103      66%     61%     57%     57%     50%   ECMWF  21:16  0.511
+באר שבע        L3  era5   437  103      72%     75%     63%     59%     56%     GFS  20:17  0.743
+באר שבע        L5  gauge  435  103      64%     58%     59%     54%       -   ECMWF  27:22  0.568
+באר שבע        L5  era5   435  103      64%     60%     61%     54%       -   ECMWF  26:23  0.775
+אילת           L0  gauge  420   26      69%     69%     88%     62%     65%    ICON   8:3   0.227
+אילת           L0  era5   420   26      77%     69%     65%     62%     50%   ECMWF   6:4   0.754
+אילת           L1  gauge  432   21      71%     62%     81%     62%     67%    ICON   5:3   0.727
+אילת           L1  era5   432   21      81%     52%     62%     71%     57%   ECMWF   5:3   0.727
+אילת           L3  gauge  430   32      78%     62%     78%     62%     62%   ECMWF   5:5   1.000
+אילת           L3  era5   430   32      78%     69%     72%     62%     56%   ECMWF   6:4   0.754
+אילת           L5  gauge  428   42      79%     79%     69%     45%       -   ECMWF   5:5   1.000
+אילת           L5  era5   428   42      76%     81%     62%     48%       -     GFS   6:4   0.754
+
+How often ERA5 and the gauge agree on wet/dry (same UTC day):
+  צפת (כנען)     81% of 438 days; wet days: gauge 114, ERA5 131
+  חיפה           89% of 432 days; wet days: gauge 136, ERA5 130
+  בית דגן        87% of 438 days; wet days: gauge 104, ERA5 125
+  נתב״ג          88% of 434 days; wet days: gauge 118, ERA5 111
+  באר שבע        90% of 439 days; wet days: gauge 78, ERA5 76
+  אילת           98% of 432 days; wet days: gauge 14, ERA5 19
+
+Pooled over stations, truth = gauge:
+  L0: ECMWF 66%  GFS 59%  ARPEGE 59%  ICON 55%  GEM 54%  | leads at: ECMWF 4, GFS 1, ICON 1
+  L1: ECMWF 66%  ARPEGE 61%  GFS 60%  ICON 55%  GEM 54%  | leads at: ECMWF 5, ICON 1
+  L3: ECMWF 68%  GFS 60%  ARPEGE 59%  ICON 58%  GEM 53%  | leads at: ECMWF 5, ARPEGE 1
+  L5: GFS 61%  ICON 61%  ECMWF 60%  GEM 52%  | leads at: ICON 3, ECMWF 3
+  bias (forecast wet / observed wet): L0: ECMWF 1.18 GFS 1.02 ICON 0.67 GEM 0.76 ARPEGE 1.00 | L3: ECMWF 1.02 GFS 0.88 ICON 0.68 GEM 0.83 ARPEGE 0.94
+
+Pooled over stations, truth = era5:
+  L0: ECMWF 67%  GFS 62%  ARPEGE 61%  ICON 56%  GEM 54%  | leads at: ECMWF 3, ARPEGE 1, ICON 1, GFS 1
+  L1: ECMWF 68%  GFS 64%  ARPEGE 61%  GEM 55%  ICON 53%  | leads at: ECMWF 4, GFS 2
+  L3: ECMWF 71%  GFS 65%  ICON 60%  ARPEGE 57%  GEM 57%  | leads at: ECMWF 4, ICON 1, GFS 1
+  L5: ECMWF 62%  GFS 61%  ICON 56%  GEM 55%  | leads at: ECMWF 3, GFS 2, ICON 1
+  bias (forecast wet / observed wet): L0: ECMWF 1.12 GFS 0.97 ICON 0.64 GEM 0.72 ARPEGE 0.95 | L3: ECMWF 0.97 GFS 0.84 ICON 0.65 GEM 0.79 ARPEGE 0.89

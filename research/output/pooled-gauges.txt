@@ -1,0 +1,9 @@
+Gauge truth, all stations pooled: ECMWF vs each model on contested days (b = only ECMWF right, c = only other right)
+  L0: vs GFS 132:95 p=0.017  vs ICON 192:136 p=0.002  vs GEM 182:120 p=0.000  vs ARPEGE 140:102 p=0.017  | majority 66% vs ECMWF 66% (n=526)
+  L1: vs GFS 148:111 p=0.025  vs ICON 204:142 p=0.001  vs GEM 184:117 p=0.000  vs ARPEGE 158:128 p=0.086  | majority 67% vs ECMWF 66% (n=557)
+  L3: vs GFS 151:101 p=0.002  vs ICON 178:119 p=0.001  vs GEM 201:110 p=0.000  vs ARPEGE 172:116 p=0.001  | majority 71% vs ECMWF 68% (n=608)
+  L5: vs GFS 162:172 p=0.622  vs ICON 177:183 p=0.792  vs GEM 214:164 p=0.012  | majority 67% vs ECMWF 60% (n=657)
+ERA5, 12 places, L0: majority 69%  ECMWF 66%
+ERA5, 12 places, L1: majority 68%  ECMWF 67%
+ERA5, 12 places, L3: majority 70%  ECMWF 71%
+ERA5, 12 places, L5: majority 64%  ECMWF 63%
