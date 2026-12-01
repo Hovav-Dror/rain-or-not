@@ -240,7 +240,7 @@
     let body = '';
     for (let h = from; h < to; h++) {
       const i = h - from;
-      body += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = fc[m.id][L].vals[i]; return `<td class="${R.iClass(v)}">${R.fmtMM(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.fmtMM(truth.vals[i])}</td>` : ''}</tr>`;
+      body += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = fc[m.id][L].vals[i]; return `<td class="${R.iClass(v)}">${R.iCell(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.iCell(truth.vals[i])}</td>` : ''}</tr>`;
     }
     body += `<tr class="tot"><th>סה״כ</th>${ms.map(m => `<td>${R.fmtMM(fc[m.id][L].total)}</td>`).join('')}${hasT ? `<td>${R.fmtMM(truth.total)}</td>` : ''}</tr>`;
     R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}${hasT ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>`;

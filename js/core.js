@@ -73,6 +73,8 @@ window.R = window.R || {};
   R.pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
   R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 1 ? 'i1' : v < 5 ? 'i2' : v < 15 ? 'i3' : 'i4';
   R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 1 ? 'טפטוף' : v < 5 ? 'גשם קל' : v < 15 ? 'גשם' : 'גשם חזק';
+  /** Hourly table cell: the mm number with the intensity word under it, so the colour needs no legend. */
+  R.iCell = v => `${R.fmtMM(v)}${v != null && v >= 0.05 ? `<small class="iw">${R.iLabel(v)}</small>` : ''}`;
   R.isWet = v => v != null && v >= R.settings.threshold;
 
   /* ---------- network ---------- */

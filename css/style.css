@@ -157,6 +157,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .htable th,.htable td{padding:8px 6px;text-align:center;font-size:14px;border-bottom:1px solid #0b1220}
 .htable thead th{font-weight:500;color:var(--mute);background:var(--panel);position:sticky;top:0}
 .htable tbody th{font-weight:700;white-space:nowrap;background:var(--panel)}
+.htable .iw{display:block;font-size:10px;font-weight:500;line-height:1.1;opacity:.85;white-space:nowrap}
 .htable .tot td,.htable .tot th{font-weight:700;background:var(--panel)}
 .mh{display:flex;flex-direction:column;line-height:1.2}
 .mh b{font-weight:700;color:var(--ink);font-size:13px}
