@@ -3,6 +3,9 @@
   'use strict';
   const S = R.stats = {};
   const MAX_LEAD = 7;
+  const DATA_START = '2024-02-04'; // first day every core model has 1-7-day-old runs in the Previous Runs API
+  const WINTER_PERIODS = ['season', 'season2', 'all'];
+  const isWinter = d => { const mo = +d.slice(5, 7); return mo >= 10 || mo <= 4; }; // rainy season: Oct–Apr
   let res = null, lead = 1, metric = 'cont';
 
   const METRICS = {
@@ -20,7 +23,7 @@
     R.$('#st-to-h').innerHTML = R.hourOptions(1, 24, 24);
     const end = R.addDays(R.todayStr(), -6);
     R.$('#st-start').value = R.addDays(end, -89); R.$('#st-end').value = end;
-    R.$('#st-start').min = R.$('#st-end').min = '2024-01-01';
+    R.$('#st-start').min = R.$('#st-end').min = DATA_START;
     R.$('#st-start').max = R.$('#st-end').max = R.addDays(R.todayStr(), -1);
     R.$('#st-period').addEventListener('change', syncPeriod);
     syncPeriod();
@@ -39,15 +42,16 @@
     const v = R.$('#st-period').value, end = R.addDays(R.todayStr(), -6);
     R.$('#st-custom').hidden = v !== 'custom';
     if (v === 'custom') return;
-    if (v === 'season') {
-      // most recent rainy season (Oct 1 – Apr 30) that has started
+    if (WINTER_PERIODS.includes(v)) {
+      // Rainy seasons run Oct 1 – Apr 30. The latest one counts once it has a month of data.
       const t = R.todayStr(); const y = +t.slice(0, 4), mo = +t.slice(5, 7);
-      const sy = mo >= 10 ? y : y - 1;
-      const sEnd = sy + 1 + '-04-30';
-      const s = sy + '-10-01', e = sEnd < end ? sEnd : end;
-      // if the current season has under a month of data, use the previous full season
-      if (R.daysBetween(s, e) < 30) { R.$('#st-start').value = (sy - 1) + '-10-01'; R.$('#st-end').value = sy + '-04-30'; }
-      else { R.$('#st-start').value = s; R.$('#st-end').value = e; }
+      let sy = mo >= 10 ? y : y - 1;
+      const endOf = s => { const e = (s + 1) + '-04-30'; return e < end ? e : end; };
+      if (R.daysBetween(sy + '-10-01', endOf(sy)) < 30) sy--;
+      const first = v === 'season' ? sy : v === 'season2' ? sy - 1 : 2023;
+      const s = first + '-10-01';
+      R.$('#st-start').value = s < DATA_START ? DATA_START : s;
+      R.$('#st-end').value = endOf(sy);
       return;
     }
     R.$('#st-start').value = R.addDays(end, -(+v) + 1); R.$('#st-end').value = end;
@@ -59,15 +63,16 @@
     const from = +R.$('#st-from-h').value, to = +R.$('#st-to-h').value;
     if (!start || !end || start > end) { out.innerHTML = R.errorBox('טווח תאריכים לא תקין'); return; }
     if (to <= from) { out.innerHTML = R.errorBox('שעת הסיום חייבת להיות אחרי שעת ההתחלה'); return; }
-    if (R.daysBetween(start, end) > 400) { out.innerHTML = R.errorBox('הטווח המקסימלי הוא כשנה'); return; }
+    if (start < DATA_START) { out.innerHTML = R.errorBox('הנתונים מתחילים ב-' + R.ddmm(DATA_START) + '.' + DATA_START.slice(0, 4)); return; }
+    const winterOnly = WINTER_PERIODS.includes(R.$('#st-period').value);
     const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#st-truth').value;
-    out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…`);
+    out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…${R.daysBetween(start, end) > 400 ? ' בטווח ארוך זה עשוי לקחת עד חצי דקה.' : ''}`);
     try {
       const [prev, truthJ] = await Promise.all([
         R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, end, MAX_LEAD), { ttl: 36e5 })])),
         R.fetchJSON(R.api.archive(loc, start, end, truthId), { ttl: 36e5 })
       ]);
-      const args = { start, end, from, to, ms, prev, truthJ, truthId };
+      const args = { start, end, from, to, ms, prev, truthJ, truthId, winterOnly };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -81,9 +86,9 @@
 
   function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0 }; }
 
-  function compute({ start, end, from, to, ms, prev, truthJ, truthId }) {
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly }) {
     const thr = R.settings.threshold;
-    const days = R.dateRange(start, end);
+    const days = R.dateRange(start, end).filter(d => !winterOnly || isWinter(d));
     const tSer = R.series(truthJ, 'precipitation', truthId);
     const T = days.map(d => R.sumVals(R.windowVals(tSer, d, from, to), true).total);
     const F = {};
@@ -142,7 +147,7 @@
       });
       byLead.push({ st, calib, calMs, pairs, cls, contested });
     }
-    return { start, end, from, to, ms, days, T, byLead, truthId, thr };
+    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly };
   }
 
   function saveSkill() {
@@ -219,7 +224,7 @@
     out.innerHTML = `
       ${res.errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(res.errs.join(' · '))}</p>` : ''}
       <div class="finding card">
-        <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span> · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
+        <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span>${res.winterOnly ? ' · רק חודשי החורף (אוקטובר–אפריל)' : ''} · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
         <h3>${winner ? `כשהמודלים חלוקים, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${Math.round(winner.s.cont * 100)}% מהמקרים` : 'לא נמצאו מספיק ימי מחלוקת בתקופה הזו'}</h3>
         ${caveat}
         <div class="kpis">

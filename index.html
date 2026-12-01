@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>תחזית מזג אוויר</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1220">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="מזג אוויר">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="description" content="חמישה מודלים מובילים זה לצד זה: האם ירד גשם, כמה חם יהיה, ועל מי כדאי לסמוך.">
 <meta name="theme-color" content="#0b1220">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2'/%3E%3Cpath d='M16 14v6M8 14v6M12 16v6'/%3E%3C/svg%3E">
@@ -114,6 +121,8 @@
           <option value="180">חצי השנה האחרונה</option>
           <option value="365">השנה האחרונה</option>
           <option value="season">עונת הגשמים האחרונה</option>
+          <option value="season2">שתי עונות הגשמים האחרונות</option>
+          <option value="all">כל החורפים מאז 2024</option>
           <option value="custom">טווח מותאם…</option>
         </select></label>
         <div id="st-custom" class="pair" hidden>
@@ -148,6 +157,12 @@
         <li><b>הטיה:</b> כמה ימי גשם המודל צפה לעומת כמה היו. 1 = מאוזן.</li>
         <li><b>הצבעת רוב:</b> ״מודל״ שצופה גשם כשרוב המודלים צופים גשם. לרוב קשה לנצח אותו.</li>
       </ul>
+      <h3>התקנה בטלפון</h3>
+      <p>אפשר להוסיף את האתר למסך הבית, והוא ייפתח כמו אפליקציה, ישר ביישוב ששמרתם כ״פתיחה תמיד במקום הזה״.</p>
+      <ul>
+        <li><b>אנדרואיד (Chrome):</b> כפתור ״התקנה כאפליקציה״ בתחתית העמוד, או תפריט ⋮ ← ״הוספה למסך הבית״.</li>
+        <li><b>אייפון (Safari):</b> כפתור השיתוף ← ״הוספה למסך הבית״.</li>
+      </ul>
       <h3>מגבלות חשובות</h3>
       <ul>
         <li><b>״מה קרה בפועל״</b> מגיע מ-ERA5, ניתוח חוזר של ECMWF ברזולוציה של קילומטרים רבים, ולא ממד גשם. גשם מקומי (מקלחת שנפלה רק על השכונה שלכם) עלול לא להופיע בו. מקור ״ECMWF IFS analysis״ מדויק יותר במרחב אבל עלול להטות לטובת המודל האירופי. בבדיעבד אפשר להזין ידנית את הכמות שנמדדה.</li>
@@ -161,6 +176,7 @@
   </div>
 </main>
 
+<div class="foot"><button type="button" id="install-btn" class="btn ghost sm" hidden>📲 התקנה כאפליקציה</button></div>
 <footer class="foot muted small">הרעיון בהשראת <a href="https://rain-time-israel.base44.app/plan" rel="noopener" target="_blank">האתר של ניר קלקשטיין</a>, תודה לניר! · נתונים: <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a></footer>
 
 <script src="js/core.js"></script>

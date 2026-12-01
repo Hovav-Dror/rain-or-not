@@ -22,7 +22,7 @@ jobs:
         run: |
           ./build.sh
           mkdir -p _site
-          cp -r index.html css js .nojekyll _site/
+          cp -r index.html css js icons manifest.webmanifest sw.js .nojekyll _site/
           cp dist/rain-or-not.html _site/
           # Version the asset links so browsers never mix a new page with cached old scripts.
           v=${GITHUB_SHA::7}

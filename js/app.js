@@ -67,6 +67,23 @@
     });
   }
 
+  /* Installable web app: service worker (offline page) and an install button where the browser offers one. */
+  function initInstall() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* the site works without it */ });
+    }
+    const btn = R.$('#install-btn');
+    let prompt = null;
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; btn.hidden = false; });
+    window.addEventListener('appinstalled', () => { btn.hidden = true; prompt = null; R.toast('האתר הותקן'); });
+    btn.addEventListener('click', async () => {
+      if (!prompt) return;
+      prompt.prompt();
+      try { await prompt.userChoice; } catch (e) { /* ignore */ }
+      prompt = null; btn.hidden = true;
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     const u = readURL();
     // A link that names a place wins (shared links); otherwise the saved home place; otherwise the last place used.
@@ -82,5 +99,6 @@
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
     R.go(u.tab || 'forecast');
     R.onLoc(() => R.syncURL());
+    initInstall();
   });
 })(window.R);
