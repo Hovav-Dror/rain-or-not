@@ -155,14 +155,17 @@
       const wet = avail.filter(r => r.total >= thr).length;
       const v = verdict(wet, avail.length);
       const hours = w.to - w.from;
-      const best = skill && skill.best && rows.some(r => r.m.id === skill.best) ? skill.best : null;
-
-      // Historical calibration of this level of agreement (from the statistics tab, if computed here).
+      // History from the statistics tab (if computed for this place), for the same lead as this window:
+      // a window 3 days away uses how the models did 3 days ahead. Older saved results lack per-lead data.
+      const lead = Math.min(7, Math.max(0, R.daysBetween(R.todayStr(), w.date)));
+      const sk = skill && skill.v === 2 ? skill.byLead[lead] : null;
+      const best = sk && sk.best && rows.some(r => r.m.id === sk.best) ? sk.best : null;
       let calib = '';
-      if (skill && skill.calib && skill.nModels === avail.length && avail.length === ms.length) {
-        const c = skill.calib[wet];
+      if (sk && sk.calib && sk.nModels === avail.length && avail.length === ms.length) {
+        const c = sk.calib[wet];
         if (c && c[1] >= 4) calib = ` · בעבר, כש-${wet} מתוך ${avail.length} צפו גשם, ירד גשם ב-<b>${R.pct(c[0], c[1])}</b> מהמקרים (${c[1]} ימים)`;
       }
+      const starNote = best ? `<p class="muted small starnote">★ המודל ה${R.esc(R.modelById(best).he)} צדק כאן יותר מהאחרים בימים שבהם המודלים חלקו, בתחזיות שפורסמו ${R.esc(R.leadLabel(lead))}.</p>` : '';
 
       const ens = R.ENSEMBLES.map(e => ({ e, r: ensembleProb(data.ens[e.id], e.id, w) })).filter(x => x.r);
       let ctxLine = '';
@@ -181,7 +184,7 @@
 
       const cards = rows.map(r => `
         <div class="mcard ${r.total != null && r.total >= thr ? 'wet' : ''}">
-          <div class="mname">${r.m.id === best ? '<span class="star" title="המודל המדויק ביותר במיקום הזה בבדיקה הסטטיסטית">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
+          <div class="mname">${r.m.id === best ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
           <div class="mcode">${R.esc(r.m.code)}</div>
           <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
           <div class="pill ${R.iClass(r.total == null ? null : Math.max(...r.vals.filter(x => x != null)))}">${r.err ? 'שגיאה' : r.total == null ? 'מחוץ לטווח' : R.iLabel(Math.max(...r.vals.filter(x => x != null)))}</div>
@@ -220,6 +223,7 @@
           <span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם (≥${thr} מ״מ)${calib}</span>
         </div>
         <div class="mgrid">${cards}</div>
+        ${starNote}
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}

@@ -1,4 +1,4 @@
-# נרטב או לא? — Rain or Not
+# תחזית מזג אוויר — Weather model comparison
 
 Compare 5 global weather models (ECMWF, GFS, ICON, GEM, ARPEGE) for your activity window in Israel,
 check **in hindsight** which model was right and how early, and measure **who is most accurate when the models disagree**.
@@ -32,7 +32,10 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 Open `index.html` in a browser, or serve the folder (`python3 -m http.server`).
 `./build.sh` produces a single self-contained `dist/rain-or-not.html`.
 
-Deploy anywhere static: GitHub Pages (Settings → Pages → deploy from branch `main`, root), Netlify, Vercel, Cloudflare Pages.
+Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (it also adds `?v=<commit>` to the JS/CSS links so browsers pick up new versions). Any static host works too.
+
+## Credit
+Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 
 ## Caveats
 - "Actual" rain is ERA5 reanalysis (~9–25 km grid, ~5-day delay), not a rain gauge; local showers can be missed.

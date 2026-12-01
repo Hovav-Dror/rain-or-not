@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>נרטב או לא?</title>
-<meta name="description" content="השוואת חמישה מודלי מזג אוויר לחלון הזמן שלכם, בדיקה בדיעבד מי צדק, וסטטיסטיקת דיוק כשהמודלים לא מסכימים.">
+<title>תחזית מזג אוויר</title>
+<meta name="description" content="חמישה מודלים מובילים זה לצד זה: האם ירד גשם, כמה חם יהיה, ועל מי כדאי לסמוך.">
 <meta name="theme-color" content="#0b1220">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2'/%3E%3Cpath d='M16 14v6M8 14v6M12 16v6'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,9 +15,8 @@
 <body>
 <header class="hero">
   <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M16 14v6M8 14v6M12 16v6"/></svg></div>
-  <h1>נרטב או לא?</h1>
-  <p class="lead">יש לכם אירוע עם מוזמנים? חתונה בגן? אימון בוקר או פיקניק בשבת?</p>
-  <p class="sub">חמישה מודלים של מזג אוויר יגידו לכם מה המצב, כך תבינו גם אם תירטבו וגם את מידת אי הוודאות. ואם רוצים לדעת על מי לסמוך — בדקו בדיעבד מי צדק.</p>
+  <h1>תחזית מזג אוויר</h1>
+  <p class="sub">חמישה מודלים מובילים זה לצד זה: האם ירד גשם, כמה חם יהיה, ועל מי כדאי לסמוך.</p>
 </header>
 
 <nav class="tabs" role="tablist" aria-label="מצבים">
@@ -137,6 +136,7 @@
       <h2>איך זה עובד</h2>
       <h3>תחזית</h3>
       <p>לכל חלון פעילות נמשכת תחזית הגשם השעתית של חמישה מודלים גלובליים: האירופי (ECMWF IFS), האמריקאי (GFS), הגרמני (ICON), הקנדי (GEM) והצרפתי (ARPEGE). אפשר להוסיף בהגדרות גם את הבריטי, היפני ואת מודל ה-AI של ECMWF. ה״פסק דין״ נקבע לפי כמה מודלים צופים כמות שעוברת את סף הגשם שבחרתם.</p>
+      <p>לצד הגשם מוצגות לכל שעה הטמפרטורה והטמפרטורה ה<b>מורגשת</b>, שמשקללת גם לחות, רוח ושמש. בבדיעבד אפשר לראות גם כמה כל מודל טעה בטמפרטורה.</p>
       <p>בנוסף מוצגת <b>הסתברות אנסמבל</b>: כל מרכז חיזוי מריץ את המודל עשרות פעמים עם תנאי התחלה מעט שונים. אחוז הריצות שצופות גשם בחלון הוא מדד טוב לאי הוודאות — טוב יותר מתחזית בודדת.</p>
       <h3>בדיעבד</h3>
       <p>Open-Meteo שומר את הריצות הקודמות של כל מודל. עבור כל שעה אפשר לשלוף מה המודל חזה לגביה יום אחד לפני, יומיים לפני ועד שבעה ימים לפני. אנחנו משווים את זה למה שירד בפועל ומראים מאיזה שלב כל מודל ״תפס״ את התמונה הנכונה ולא שינה דעה.</p>
@@ -156,9 +156,12 @@
         <li>הסטטיסטיקה מחושבת למיקום אחד. אזורים שונים בארץ (חוף, הר, נגב) מתנהגים שונה.</li>
       </ul>
       <p class="muted small">מקור הנתונים: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0). לשימוש אישי ולא מסחרי במסגרת השכבה החינמית.</p>
+      <p class="muted small">הרעיון בהשראת <a href="https://rain-time-israel.base44.app/plan" rel="noopener" target="_blank">האתר של ניר קלקשטיין</a>, תודה לניר!</p>
     </section>
   </div>
 </main>
+
+<footer class="foot muted small">הרעיון בהשראת <a href="https://rain-time-israel.base44.app/plan" rel="noopener" target="_blank">האתר של ניר קלקשטיין</a>, תודה לניר! · נתונים: <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a></footer>
 
 <script src="js/core.js"></script>
 <script src="js/places.js"></script>

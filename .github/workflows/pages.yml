@@ -24,6 +24,10 @@ jobs:
           mkdir -p _site
           cp -r index.html css js .nojekyll _site/
           cp dist/rain-or-not.html _site/
+          # Version the asset links so browsers never mix a new page with cached old scripts.
+          v=${GITHUB_SHA::7}
+          sed -i -E "s#(src=\"js/[a-z]+\.js)\"#\1?v=$v\"#; s#(href=\"css/style\.css)\"#\1?v=$v\"#" _site/index.html
+          grep -c "?v=$v" _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

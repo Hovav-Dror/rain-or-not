@@ -29,7 +29,7 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .logo svg{width:28px;height:28px}
 .hero h1{font-size:clamp(32px,5vw,42px);font-weight:500;line-height:1.1}
 .hero .lead{font-weight:700;margin:12px 0 6px}
-.hero .sub{color:var(--mute);max-width:600px;margin:0 auto}
+.hero .sub{color:var(--mute);max-width:600px;margin:12px auto 0}
 
 .tabs{position:sticky;top:0;z-index:20;display:flex;gap:4px;justify-content:center;padding:8px max(4vw,10px);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);overflow-x:auto}
 .tabs button{border:1px solid transparent;background:none;padding:8px 16px;border-radius:999px;cursor:pointer;color:var(--mute);white-space:nowrap;font-weight:500}
@@ -64,6 +64,8 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .seg button.on{background:var(--acc);color:#fff}
 .tcell small{display:block;color:var(--mute);font-size:11px;line-height:1.2}
 .dgood{color:#4ade80}.dok{color:var(--warn)}.dbad{color:#f87171}
+.starnote{margin:0;padding:8px 18px 10px;background:var(--bg2)}
+.foot{text-align:center;padding:4px 16px 32px}
 .hview{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:0 18px 10px}
 .settings{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .settings summary{cursor:pointer;color:var(--mute);font-size:14px}
@@ -214,7 +216,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .kpis span{font-size:13px;color:var(--mute)}
 .kpis .hl{border-color:var(--warn)}
 .kpis .hl b{color:#fde68a}
-.leads{display:flex;gap:6px;align-items:center;overflow-x:auto;padding:2px 0 12px;font-size:14px}
+.leads{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:2px 0 12px;font-size:14px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .two .card{margin-bottom:14px}
 .bars{display:flex;flex-direction:column;gap:8px;margin-top:10px}
