@@ -87,6 +87,8 @@ select:focus,input:focus{outline:2px solid var(--acc);outline-offset:1px}
 .chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end;margin-top:12px}
 .form-grid label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--mute)}
+.win-presets{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.win-presets .chip small{opacity:.75;font-size:12px}
 .form-grid .presets{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .form-grid .pair{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .inline{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mute)}

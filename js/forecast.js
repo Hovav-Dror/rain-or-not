@@ -49,6 +49,18 @@
     R.syncURL();
   }
 
+  // Quick picks for a window. "next3" is today from the current hour (a window can't cross midnight).
+  const PRESETS = [
+    { k: 'next3', t: '3 השעות הקרובות' },
+    { k: '6-12', t: 'בוקר', h: '6–12' }, { k: '12-17', t: 'צהריים', h: '12–17' },
+    { k: '17-23', t: 'ערב', h: '17–23' }, { k: '0-24', t: 'כל היום' }
+  ];
+  const presetRange = k => {
+    if (k === 'next3') { const h = R.nowHour(); return { date: R.todayStr(), from: h, to: Math.min(24, h + 3) }; }
+    const [from, to] = k.split('-').map(Number); return { from, to };
+  };
+  const presetOn = (w, k) => { const p = presetRange(k); return w.from === p.from && w.to === p.to && (!p.date || w.date === p.date); };
+
   function renderEditor() {
     const today = R.todayStr();
     let dateOpts = d => R.dateRange(today, R.addDays(today, 15)).map(s =>
@@ -62,6 +74,8 @@
           <label><span>משעה</span><select data-f="from">${R.hourOptions(0, 23, w.from)}</select></label>
           <label><span>עד שעה</span><select data-f="to">${R.hourOptions(1, 24, w.to)}</select></label>
         </div>
+        <div class="win-presets" role="group" aria-label="בחירה מהירה של שעות">${PRESETS.map(p =>
+          `<button type="button" class="chip${presetOn(w, p.k) ? ' on' : ''}" data-preset="${p.k}" aria-pressed="${presetOn(w, p.k)}">${p.t}${p.h ? ` <small dir="ltr">${p.h}</small>` : ''}</button>`).join('')}</div>
       </div>`).join('');
     R.$$('#win-list .win').forEach(el => {
       const i = +el.dataset.i;
@@ -72,6 +86,9 @@
         if (w.to <= w.from) { if (f === 'from') w.to = Math.min(24, w.from + 1); else w.from = Math.max(0, w.to - 1); }
         changed();
       });
+      el.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+        Object.assign(windows[i], presetRange(b.dataset.preset)); changed();
+      }));
       const del = el.querySelector('[data-act=del]');
       if (del) del.addEventListener('click', () => { windows.splice(i, 1); changed(); });
     });
