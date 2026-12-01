@@ -1,0 +1,74 @@
+/* App shell: tabs, settings, shareable URL. */
+(function (R) {
+  'use strict';
+  const TABS = ['forecast', 'backtest', 'stats', 'about'];
+  R.currentTab = 'forecast';
+
+  function readURL() {
+    const p = new URLSearchParams(location.search);
+    const out = { tab: p.get('tab') };
+    const lat = parseFloat(p.get('lat')), lon = parseFloat(p.get('lon'));
+    if (isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) out.loc = { lat, lon, name: (p.get('name') || 'מיקום').slice(0, 60), region: (p.get('region') || '').slice(0, 40) };
+    const wp = s => { const [date, f, t] = s.split('_'); return /^\d{4}-\d\d-\d\d$/.test(date) ? { date, from: +f, to: +t } : null; };
+    if (p.get('w')) out.windows = p.get('w').split(',').map(wp).filter(Boolean);
+    if (p.get('bt')) out.bt = wp(p.get('bt'));
+    return out;
+  }
+  R.syncURL = function () {
+    const l = R.state.loc;
+    const p = new URLSearchParams();
+    p.set('tab', R.currentTab);
+    p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
+    if (l.region) p.set('region', l.region);
+    if (R.currentTab === 'forecast') p.set('w', R.forecast.getWindows().map(w => `${w.date}_${w.from}_${w.to}`).join(','));
+    if (R.currentTab === 'backtest') { const b = R.backtest.params(); p.set('bt', `${b.date}_${b.from}_${b.to}`); }
+    try { history.replaceState(null, '', '?' + p.toString()); } catch (e) { /* file:// in some browsers */ }
+  };
+
+  R.go = function (tab) {
+    if (!TABS.includes(tab)) tab = 'forecast';
+    R.currentTab = tab;
+    TABS.forEach(t => {
+      R.$('#tab-' + t).hidden = t !== tab;
+      const b = R.$(`[data-tab="${t}"]`);
+      b.classList.toggle('on', t === tab); b.setAttribute('aria-selected', t === tab);
+    });
+    R.$('#loc-card').hidden = tab === 'about';
+    if (tab === 'forecast') R.forecast.show();
+    R.syncURL();
+  };
+
+  function initSettings() {
+    const thr = R.$('#set-thr');
+    thr.value = String(R.settings.threshold);
+    thr.addEventListener('change', () => {
+      R.settings.threshold = +thr.value; R.saveSettings();
+      R.forecast.rerender(); R.backtest.rerender(); R.stats.rerender();
+    });
+    R.$('#set-extra').innerHTML = R.EXTRA_MODELS.map(m =>
+      `<label class="chk"><input type="checkbox" value="${m.id}"${R.settings.extra.includes(m.id) ? ' checked' : ''}> ${R.esc(m.he)} <small>${R.esc(m.code)}</small></label>`).join('');
+    R.$('#set-extra').addEventListener('change', () => {
+      R.settings.extra = R.$$('#set-extra input:checked').map(i => i.value); R.saveSettings();
+      if (R.currentTab === 'forecast') R.forecast.show();
+      R.toast('המודלים עודכנו. בבדיעבד ובסטטיסטיקה — הריצו שוב.');
+    });
+    R.$('#share').addEventListener('click', async () => {
+      R.syncURL();
+      try { await navigator.clipboard.writeText(location.href); R.toast('הקישור הועתק'); }
+      catch (e) { R.toast('העתיקו את הכתובת משורת הדפדפן'); }
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const u = readURL();
+    if (u.loc) R.state.loc = u.loc;
+    R.initPlaces();
+    initSettings();
+    R.forecast.init(u.windows);
+    R.backtest.init(u.bt);
+    R.stats.init();
+    R.$$('[data-tab]').forEach(b => b.addEventListener('click', () => R.go(b.dataset.tab)));
+    R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
+    R.go(u.tab || 'forecast');
+  });
+})(window.R);

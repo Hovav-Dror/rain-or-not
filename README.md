@@ -1,0 +1,45 @@
+# נרטב או לא? — Rain or Not
+
+Compare 5 global weather models (ECMWF, GFS, ICON, GEM, ARPEGE) for your activity window in Israel,
+check **in hindsight** which model was right and how early, and measure **who is most accurate when the models disagree**.
+
+Static site, no backend, no build step. All data comes live from [Open-Meteo](https://open-meteo.com/) (free, no API key).
+
+## Features
+
+**תחזית (Forecast)**
+- Multiple activity windows (date + hours), per-model total and hourly heat table
+- Verdict from model agreement (e.g. "3 of 5 models predict rain")
+- Ensemble probability (ECMWF ENS, GEFS, ICON EPS — % of members with rain in the window)
+- Temperature / gusts context, full-day strip to see if shifting the activity helps
+- ★ marks the model that was most accurate at this location (after running the stats tab),
+  plus historical calibration: "when 3/5 predicted rain here, it rained X% of the time"
+- Optional extra models (UKMO, JMA, ECMWF AIFS), configurable rain threshold, shareable URL
+
+**בדיעבד (Hindcast)** — pick a past date & hours:
+- What each model predicted 0–7 days before (Open-Meteo Previous Runs API) vs. what actually fell
+- "Who was right, and from when": the earliest lead from which each model stayed correct
+- Matrix with ✓/✗ per lead, evolution chart, hourly detail per run
+- Truth from ERA5 / ERA5-Land / IFS analysis, or enter a measured amount manually
+
+**מי מדויק? (Statistics)** — over 30 days … 1 year, or the last rainy season, optionally for specific hours:
+- **Contested days** only (≥1 model wet and ≥1 dry) — who was right when they disagreed, incl. "majority vote"
+- Agreement histogram + calibration: when k of 5 models predict rain, how often did it rain
+- Accuracy vs lead time (contested accuracy, CSI, POD, FAR, MAE), full metrics table, pairwise agreement matrix
+- List of contested days → click to open that day in the hindcast tab
+
+## Run
+Open `index.html` in a browser, or serve the folder (`python3 -m http.server`).
+`./build.sh` produces a single self-contained `dist/rain-or-not.html`.
+
+Deploy anywhere static: GitHub Pages (Settings → Pages → deploy from branch `main`, root), Netlify, Vercel, Cloudflare Pages.
+
+## Caveats
+- "Actual" rain is ERA5 reanalysis (~9–25 km grid, ~5-day delay), not a rain gauge; local showers can be missed.
+  IFS analysis is sharper but may favour ECMWF.
+- "N days before" = the run available 24·N hours before each hour in the window.
+- Previous-runs data starts around early 2024; some models (ARPEGE) have shorter range.
+- Open-Meteo free tier is for non-commercial use (~10k calls/day).
+
+## Tests
+`node test/run.js <outdir>` drives the app in headless Chromium against mocked Open-Meteo responses (`test/mock.js`) and saves screenshots.

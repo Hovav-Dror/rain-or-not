@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>נרטב או לא?</title>
+<meta name="description" content="השוואת חמישה מודלי מזג אוויר לחלון הזמן שלכם, בדיקה בדיעבד מי צדק, וסטטיסטיקת דיוק כשהמודלים לא מסכימים.">
+<meta name="theme-color" content="#0b1220">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2'/%3E%3Cpath d='M16 14v6M8 14v6M12 16v6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M16 14v6M8 14v6M12 16v6"/></svg></div>
+  <h1>נרטב או לא?</h1>
+  <p class="lead">יש לכם אירוע עם מוזמנים? חתונה בגן? אימון בוקר או פיקניק בשבת?</p>
+  <p class="sub">חמישה מודלים של מזג אוויר יגידו לכם מה המצב, כך תבינו גם אם תירטבו וגם את מידת אי הוודאות. ואם רוצים לדעת על מי לסמוך — בדקו בדיעבד מי צדק.</p>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="מצבים">
+  <button role="tab" data-tab="forecast" class="on">תחזית</button>
+  <button role="tab" data-tab="backtest">בדיעבד</button>
+  <button role="tab" data-tab="stats">מי מדויק?</button>
+  <button role="tab" data-tab="about">איך זה עובד</button>
+</nav>
+
+<main class="wrap">
+  <section class="card" id="loc-card">
+    <h2>1. איפה הפעילות?</h2>
+    <div class="loc-row">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="loc-q" type="search" placeholder="חיפוש יישוב בישראל…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="loc-list" aria-label="חיפוש יישוב">
+        <ul id="loc-list" role="listbox" hidden></ul>
+      </div>
+      <div id="loc-cur" class="muted"></div>
+    </div>
+    <details class="settings"><summary>הגדרות</summary>
+      <div class="set-grid">
+        <label>סף ״גשם״ לחלון
+          <select id="set-thr">
+            <option value="0.1">0.1 מ״מ — כל טיפה נחשבת</option>
+            <option value="0.5">0.5 מ״מ — רטוב באמת</option>
+            <option value="1">1 מ״מ — גשם של ממש</option>
+            <option value="2">2 מ״מ — גשם משמעותי</option>
+            <option value="5">5 מ״מ — גשם חזק</option>
+          </select></label>
+        <div><span>מודלים נוספים</span><div id="set-extra" class="chks"></div></div>
+        <button type="button" id="share" class="btn ghost">העתקת קישור לשיתוף</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- FORECAST -->
+  <div id="tab-forecast" role="tabpanel">
+    <section class="card">
+      <h2>2. מתי?</h2>
+      <p class="muted">אפשר להוסיף כמה חלונות, למשל היום בערב ומחר אחר הצהריים.</p>
+      <div id="win-list"></div>
+      <button type="button" id="add-win" class="addwin">+ הוספת חלון פעילות</button>
+    </section>
+    <div class="row-between sec-h">
+      <h2>3. התחזית לפעילות</h2>
+      <div class="upd"><span id="fc-updated" class="muted small"></span><button type="button" id="fc-refresh" class="btn ghost sm">↻ רענון</button></div>
+    </div>
+    <div id="fc-out"></div>
+    <div class="card scale">
+      <span class="muted">עוצמת גשם (מ״מ לשעה)</span>
+      <span class="pill i0">0</span><span class="pill i1">עד 1</span><span class="pill i2">1–5</span><span class="pill i3">5–15</span><span class="pill i4">15+</span>
+    </div>
+    <p class="muted small">הנתונים נשאבים בזמן אמת משירות Open-Meteo. הסימן – פירושו שאין נתון לאותו מודל בשעה הזו (טווח המודל קצר יותר). ★ מסמן את המודל שהיה הכי מדויק במיקום הזה בלשונית ״מי מדויק?״. התחזית להמחשה בלבד.</p>
+  </div>
+
+  <!-- BACKTEST -->
+  <div id="tab-backtest" role="tabpanel" hidden>
+    <section class="card">
+      <h2>2. איזה מועד שכבר עבר?</h2>
+      <p class="muted">בחרו תאריך ושעות, ונראה מה כל מודל חזה לגביהם יום, יומיים ועד שבוע לפני — ומה קרה בפועל.</p>
+      <form id="bt-form" class="form-grid">
+        <label><span>תאריך</span><input type="date" id="bt-date" required></label>
+        <label><span>משעה</span><select id="bt-from"></select></label>
+        <label><span>עד שעה</span><select id="bt-to"></select></label>
+        <label><span>מקור ״מה קרה בפועל״</span><select id="bt-truth"></select></label>
+        <label><span>כמות שנמדדה (מ״מ)</span><input type="number" id="bt-manual" min="0" step="0.1" placeholder="אוטומטי" inputmode="decimal"></label>
+        <div class="presets"><span class="muted small">שעות:</span>
+          <button type="button" class="chip" data-bt-preset="0-24">כל היום</button>
+          <button type="button" class="chip" data-bt-preset="6-12">בוקר</button>
+          <button type="button" class="chip" data-bt-preset="12-18">צהריים</button>
+          <button type="button" class="chip" data-bt-preset="17-23">ערב</button>
+        </div>
+        <button type="submit" class="btn">בדיקה</button>
+      </form>
+    </section>
+    <div id="bt-out"></div>
+  </div>
+
+  <!-- STATS -->
+  <div id="tab-stats" role="tabpanel" hidden>
+    <section class="card">
+      <h2>2. על איזו תקופה לבדוק?</h2>
+      <p class="muted">נבדוק כל יום בתקופה: מה כל מודל צפה יום עד שבוע מראש, מול מה שירד בפועל. הדגש הוא על הימים שבהם המודלים <b>לא הסכימו</b> — שם הבחירה במודל משנה.</p>
+      <form id="st-form" class="form-grid">
+        <label><span>תקופה</span><select id="st-period">
+          <option value="30">30 הימים האחרונים</option>
+          <option value="90" selected>3 החודשים האחרונים</option>
+          <option value="180">חצי השנה האחרונה</option>
+          <option value="365">השנה האחרונה</option>
+          <option value="season">עונת הגשמים האחרונה</option>
+          <option value="custom">טווח מותאם…</option>
+        </select></label>
+        <div id="st-custom" class="pair" hidden>
+          <label><span>מתאריך</span><input type="date" id="st-start"></label>
+          <label><span>עד תאריך</span><input type="date" id="st-end"></label>
+        </div>
+        <label><span>משעה</span><select id="st-from-h"></select></label>
+        <label><span>עד שעה</span><select id="st-to-h"></select></label>
+        <label><span>מקור ״מה קרה בפועל״</span><select id="st-truth"></select></label>
+        <button type="submit" class="btn">חישוב</button>
+      </form>
+      <p class="muted small">אפשר לבחור שעות ספציפיות — למשל 16:00–21:00 — כדי לבדוק דיוק דווקא לשעות שמעניינות אתכם. נתוני האמת (ERA5) מתעדכנים בעיכוב של כ-5 ימים.</p>
+    </section>
+    <div id="st-out"></div>
+  </div>
+
+  <!-- ABOUT -->
+  <div id="tab-about" role="tabpanel" hidden>
+    <section class="card prose">
+      <h2>איך זה עובד</h2>
+      <h3>תחזית</h3>
+      <p>לכל חלון פעילות נמשכת תחזית הגשם השעתית של חמישה מודלים גלובליים: האירופי (ECMWF IFS), האמריקאי (GFS), הגרמני (ICON), הקנדי (GEM) והצרפתי (ARPEGE). אפשר להוסיף בהגדרות גם את הבריטי, היפני ואת מודל ה-AI של ECMWF. ה״פסק דין״ נקבע לפי כמה מודלים צופים כמות שעוברת את סף הגשם שבחרתם.</p>
+      <p>בנוסף מוצגת <b>הסתברות אנסמבל</b>: כל מרכז חיזוי מריץ את המודל עשרות פעמים עם תנאי התחלה מעט שונים. אחוז הריצות שצופות גשם בחלון הוא מדד טוב לאי הוודאות — טוב יותר מתחזית בודדת.</p>
+      <h3>בדיעבד</h3>
+      <p>Open-Meteo שומר את הריצות הקודמות של כל מודל. עבור כל שעה אפשר לשלוף מה המודל חזה לגביה יום אחד לפני, יומיים לפני ועד שבעה ימים לפני. אנחנו משווים את זה למה שירד בפועל ומראים מאיזה שלב כל מודל ״תפס״ את התמונה הנכונה ולא שינה דעה.</p>
+      <h3>מי מדויק?</h3>
+      <p>החישוב רץ על כל יום בתקופה. יום נחשב <b>יום מחלוקת</b> אם לפחות מודל אחד צפה גשם ולפחות אחד צפה יבש. רוב הימים בישראל יבשים וכל המודלים מסכימים עליהם — ימים כאלה מנפחים את ״אחוז הדיוק״ בלי לומר כלום, ולכן המדד המרכזי הוא אחוז הצדק בימי מחלוקת. מוצגים גם:</p>
+      <ul>
+        <li><b>כמה המודלים מסכימים:</b> כשרק 2 מתוך 5 צופים גשם — כמה פעמים באמת ירד? הנתון הזה מופיע גם בכרטיס התחזית אחרי שמריצים את החישוב למיקום.</li>
+        <li><b>CSI</b> (ציון פגיעה): פגיעות ÷ (פגיעות + החמצות + אזעקות שווא). לא מושפע מימים יבשים.</li>
+        <li><b>הטיה:</b> כמה ימי גשם המודל צפה לעומת כמה היו. 1 = מאוזן.</li>
+        <li><b>הצבעת רוב:</b> ״מודל״ שצופה גשם כשרוב המודלים צופים גשם. לרוב קשה לנצח אותו.</li>
+      </ul>
+      <h3>מגבלות חשובות</h3>
+      <ul>
+        <li><b>״מה קרה בפועל״</b> מגיע מ-ERA5, ניתוח חוזר של ECMWF ברזולוציה של קילומטרים רבים, ולא ממד גשם. גשם מקומי (מקלחת שנפלה רק על השכונה שלכם) עלול לא להופיע בו. מקור ״ECMWF IFS analysis״ מדויק יותר במרחב אבל עלול להטות לטובת המודל האירופי. בבדיעבד אפשר להזין ידנית את הכמות שנמדדה.</li>
+        <li>״יום לפני״ פירושו הריצה שהייתה זמינה 24 שעות לפני כל שעה בחלון.</li>
+        <li>הריצות הקודמות זמינות בערך מינואר 2024. לחלק מהמודלים (למשל הצרפתי) טווח תחזית קצר יותר, ולכן אין להם נתונים לימים רחוקים.</li>
+        <li>הסטטיסטיקה מחושבת למיקום אחד. אזורים שונים בארץ (חוף, הר, נגב) מתנהגים שונה.</li>
+      </ul>
+      <p class="muted small">מקור הנתונים: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (CC BY 4.0). לשימוש אישי ולא מסחרי במסגרת השכבה החינמית.</p>
+    </section>
+  </div>
+</main>
+
+<script src="js/core.js"></script>
+<script src="js/places.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/forecast.js"></script>
+<script src="js/backtest.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

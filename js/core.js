@@ -1,0 +1,167 @@
+/* Core helpers, model definitions, API access and shared state. */
+window.R = window.R || {};
+(function (R) {
+  'use strict';
+
+  R.TZ = 'Asia/Jerusalem';
+
+  /* Deterministic models. `prev` = available in the Previous Runs API (used for hindcasts). */
+  R.CORE_MODELS = [
+    { id: 'ecmwf_ifs025', he: 'אירופי', code: 'ECMWF', color: '#60a5fa' },
+    { id: 'gfs_seamless', he: 'אמריקאי', code: 'GFS', color: '#f87171' },
+    { id: 'icon_seamless', he: 'גרמני', code: 'ICON', color: '#fbbf24' },
+    { id: 'gem_seamless', he: 'קנדי', code: 'GEM', color: '#34d399' },
+    { id: 'meteofrance_seamless', he: 'צרפתי', code: 'ARPEGE', color: '#c084fc' }
+  ];
+  R.EXTRA_MODELS = [
+    { id: 'ukmo_seamless', he: 'בריטי', code: 'UKMO', color: '#f472b6' },
+    { id: 'jma_seamless', he: 'יפני', code: 'JMA', color: '#fb923c' },
+    { id: 'ecmwf_aifs025_single', he: 'אירופי AI', code: 'AIFS', color: '#22d3ee' }
+  ];
+  R.ENSEMBLES = [
+    { id: 'ecmwf_ifs025', he: 'אירופי', code: 'ECMWF ENS' },
+    { id: 'gfs025', he: 'אמריקאי', code: 'GEFS' },
+    { id: 'icon_seamless', he: 'גרמני', code: 'ICON EPS' }
+  ];
+  R.TRUTH_SOURCES = [
+    { id: 'era5_seamless', he: 'ERA5 משולב (ברירת מחדל)', note: 'ניתוח חוזר של ECMWF, רזולוציה ~9–25 ק״מ, זמין בעיכוב של כ-5 ימים' },
+    { id: 'era5', he: 'ERA5', note: 'ניתוח חוזר, רזולוציה ~25 ק״מ' },
+    { id: 'era5_land', he: 'ERA5-Land', note: 'רזולוציה ~9 ק״מ' },
+    { id: 'ecmwf_ifs', he: 'ECMWF IFS analysis', note: 'רזולוציה ~9 ק״מ, אך עלול להטות לטובת המודל האירופי' }
+  ];
+
+  /* ---------- settings ---------- */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('rn:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('rn:' + k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+  };
+  R.store = store;
+  R.settings = Object.assign({ threshold: 0.5, extra: [] }, store.get('settings', {}));
+  R.saveSettings = () => store.set('settings', R.settings);
+  R.activeModels = () => R.CORE_MODELS.concat(R.EXTRA_MODELS.filter(m => R.settings.extra.includes(m.id)));
+  R.modelById = id => R.CORE_MODELS.concat(R.EXTRA_MODELS).find(m => m.id === id);
+
+  /* ---------- dates (all in Israel local time) ---------- */
+  R.todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  R.nowHour = () => +new Intl.DateTimeFormat('en-GB', { timeZone: R.TZ, hour: '2-digit', hour12: false }).format(new Date()) % 24;
+  R.nowTime = () => new Intl.DateTimeFormat('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  R.addDays = (s, n) => new Date(parse(s) + n * 864e5).toISOString().slice(0, 10);
+  R.daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+  R.dateRange = (a, b) => { const out = []; for (let s = a; s <= b; s = R.addDays(s, 1)) out.push(s); return out; };
+  R.weekday = s => new Date(parse(s)).getUTCDay();
+  const WD = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+  R.ddmm = s => s.slice(8, 10) + '.' + s.slice(5, 7);
+  R.dayLabel = s => {
+    const diff = R.daysBetween(R.todayStr(), s);
+    const rel = { 0: 'היום', 1: 'מחר', '-1': 'אתמול' }[diff];
+    return (rel || 'יום ' + WD[R.weekday(s)]) + ' · ' + R.ddmm(s);
+  };
+  R.fullDate = s => 'יום ' + WD[R.weekday(s)] + ' · ' + R.ddmm(s) + '.' + s.slice(0, 4);
+  R.hh = h => (h === 24 ? '24' : String(h % 24).padStart(2, '0')) + ':00';
+  R.range = (a, b) => `<span dir="ltr" class="nw">${R.hh(a)}–${R.hh(b)}</span>`;
+  R.hourKey = (date, h) => date + 'T' + String(h).padStart(2, '0') + ':00';
+  R.leadLabel = L => ['ביום עצמו', 'יום לפני', 'יומיים לפני'][L] || L + ' ימים לפני';
+  R.leadShort = L => L === 0 ? 'יום 0' : '−' + L;
+
+  /* ---------- formatting ---------- */
+  R.esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  R.fmtMM = v => v == null || isNaN(v) ? '–' : v < 0.05 ? '0' : v < 10 ? v.toFixed(1) : v.toFixed(0);
+  R.pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
+  R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 1 ? 'i1' : v < 5 ? 'i2' : v < 15 ? 'i3' : 'i4';
+  R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 1 ? 'טפטוף' : v < 5 ? 'גשם קל' : v < 15 ? 'גשם' : 'גשם חזק';
+  R.isWet = v => v != null && v >= R.settings.threshold;
+
+  /* ---------- network ---------- */
+  const mem = new Map();
+  R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false } = {}) {
+    const hit = mem.get(url);
+    if (!force && hit && Date.now() - hit.t < ttl) return hit.p;
+    const p = (async () => {
+      let res;
+      try { res = await fetch(url); } catch (e) { throw new Error('אין חיבור לשרת הנתונים'); }
+      let j = null;
+      try { j = await res.json(); } catch (e) { /* ignore */ }
+      if (!res.ok || !j || j.error) throw new Error((j && j.reason) || ('שגיאה ' + res.status));
+      return j;
+    })();
+    mem.set(url, { t: Date.now(), p });
+    p.catch(() => mem.delete(url));
+    return p;
+  };
+  const q = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const ll = loc => ({ latitude: loc.lat.toFixed(4), longitude: loc.lon.toFixed(4), timezone: R.TZ });
+  R.api = {
+    forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
+    context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m', forecast_days: 16 }),
+    ensemble: (loc, model) => 'https://ensemble-api.open-meteo.com/v1/ensemble?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
+    previous: (loc, model, start, end, maxLead) => 'https://previous-runs-api.open-meteo.com/v1/forecast?' + q({
+      ...ll(loc), models: model, start_date: start, end_date: end,
+      hourly: ['precipitation'].concat(Array.from({ length: maxLead }, (_, i) => 'precipitation_previous_day' + (i + 1))).join(',')
+    }),
+    archive: (loc, start, end, model) => 'https://archive-api.open-meteo.com/v1/archive?' + q({ ...ll(loc), hourly: 'precipitation', models: model, start_date: start, end_date: end }),
+    geocode: name => 'https://geocoding-api.open-meteo.com/v1/search?' + q({ name, count: 10, language: 'he', countryCode: 'IL', format: 'json' })
+  };
+
+  /* ---------- response parsing ---------- */
+  /** Returns a lookup {get(date,h), keys} for one hourly variable. Handles both plain and model-suffixed keys. */
+  R.series = function (json, v, model) {
+    if (!json || !json.hourly) return null;
+    const H = json.hourly;
+    const arr = H[v + '_' + model] || H[v];
+    if (!arr) return null;
+    if (!json._idx) { json._idx = new Map(); H.time.forEach((t, i) => json._idx.set(t, i)); }
+    const idx = json._idx;
+    return {
+      get: (date, h) => {
+        const d = h >= 24 ? R.addDays(date, Math.floor(h / 24)) : date;
+        const i = idx.get(R.hourKey(d, h % 24));
+        return i == null || arr[i] == null ? null : +arr[i];
+      }
+    };
+  };
+  /** Values for hours [from, to) on date. */
+  R.windowVals = (ser, date, from, to) => {
+    const out = [];
+    for (let h = from; h < to; h++) out.push(ser ? ser.get(date, h) : null);
+    return out;
+  };
+  /** Sum; `strict` returns null if any hour is missing. */
+  R.sumVals = (vals, strict) => {
+    let t = 0, n = 0;
+    for (const v of vals) if (v != null) { t += v; n++; }
+    if (n === 0 || (strict && n < vals.length)) return { total: null, n, partial: n < vals.length };
+    return { total: t, n, partial: n < vals.length };
+  };
+  R.allSettled = async (entries) => {
+    const res = await Promise.allSettled(entries.map(([, p]) => p));
+    const out = {};
+    entries.forEach(([k], i) => { out[k] = res[i].status === 'fulfilled' ? res[i].value : { _error: res[i].reason && res[i].reason.message }; });
+    return out;
+  };
+
+  /* ---------- shared state ---------- */
+  R.state = { loc: store.get('loc', null) || { name: 'רמת השרון', region: 'מרכז', lat: 32.1461, lon: 34.8394 } };
+  R.locKey = loc => loc.lat.toFixed(2) + ',' + loc.lon.toFixed(2);
+  const listeners = [];
+  R.onLoc = fn => listeners.push(fn);
+  R.setLoc = loc => { R.state.loc = loc; store.set('loc', loc); listeners.forEach(fn => fn(loc)); };
+
+  /* ---------- small UI helpers ---------- */
+  R.$ = (s, el = document) => el.querySelector(s);
+  R.$$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  R.loading = msg => `<div class="state"><span class="spin"></span>${R.esc(msg || 'טוען נתונים…')}</div>`;
+  R.errorBox = msg => `<div class="state err">${R.esc(msg)}</div>`;
+  R.modelHead = m => `<span class="mh"><b>${R.esc(m.he)}</b><small>${R.esc(m.code)}</small></span>`;
+  R.toast = msg => {
+    let t = R.$('#toast');
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
+  };
+  R.hourOptions = (from, to, sel) => {
+    let s = '';
+    for (let h = from; h <= to; h++) s += `<option value="${h}"${h === sel ? ' selected' : ''}>${R.hh(h)}</option>`;
+    return s;
+  };
+})(window.R);

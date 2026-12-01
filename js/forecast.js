@@ -1,0 +1,204 @@
+/* Tab 1: live forecast for activity windows. */
+(function (R) {
+  'use strict';
+  const F = R.forecast = {};
+  let windows = [];
+  let data = null, loadedFor = null, loading = null;
+
+  function defaultWindow() {
+    const h = R.nowHour();
+    const today = R.todayStr();
+    if (h >= 21) return { date: R.addDays(today, 1), from: 16, to: 21 };
+    const from = Math.max(h + 1, 8);
+    return { date: today, from: Math.min(from, 20), to: Math.min(Math.max(from + 5, 21), 24) };
+  }
+  function validWindows(ws) {
+    const today = R.todayStr(), last = R.addDays(today, 15);
+    return (ws || []).filter(w => w && w.date >= today && w.date <= last && w.from >= 0 && w.to <= 24 && w.to > w.from);
+  }
+
+  F.init = function (urlWindows) {
+    windows = validWindows(urlWindows);
+    if (!windows.length) windows = validWindows(R.store.get('windows', []));
+    if (!windows.length) windows = [defaultWindow()];
+    renderEditor();
+    R.$('#add-win').addEventListener('click', () => {
+      const lastW = windows[windows.length - 1];
+      const d = lastW ? R.addDays(lastW.date, 1) : R.todayStr();
+      windows.push({ date: d <= R.addDays(R.todayStr(), 15) ? d : R.todayStr(), from: lastW ? lastW.from : 16, to: lastW ? lastW.to : 21 });
+      changed();
+    });
+    R.$('#fc-refresh').addEventListener('click', () => load(true));
+    R.onLoc(() => { if (R.currentTab === 'forecast') load(); else loadedFor = null; });
+  };
+  F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey()) load(); else renderResults(); };
+  F.getWindows = () => windows;
+  F.rerender = () => { if (data) renderResults(); };
+  const modelsKey = () => R.activeModels().map(m => m.id).join(',');
+
+  function changed() {
+    R.store.set('windows', windows);
+    renderEditor();
+    renderResults();
+    R.syncURL();
+  }
+
+  function renderEditor() {
+    const today = R.todayStr();
+    let dateOpts = d => R.dateRange(today, R.addDays(today, 15)).map(s =>
+      `<option value="${s}"${s === d ? ' selected' : ''}>${R.esc(R.dayLabel(s))}</option>`).join('');
+    R.$('#win-list').innerHTML = windows.map((w, i) => `
+      <div class="win" data-i="${i}">
+        <div class="win-top"><b>חלון ${i + 1}</b>
+          ${windows.length > 1 ? `<button class="x" data-act="del" aria-label="הסרת חלון ${i + 1}">×</button>` : ''}</div>
+        <div class="win-fields">
+          <label><span>תאריך</span><select data-f="date">${dateOpts(w.date)}</select></label>
+          <label><span>משעה</span><select data-f="from">${R.hourOptions(0, 23, w.from)}</select></label>
+          <label><span>עד שעה</span><select data-f="to">${R.hourOptions(1, 24, w.to)}</select></label>
+        </div>
+      </div>`).join('');
+    R.$$('#win-list .win').forEach(el => {
+      const i = +el.dataset.i;
+      el.addEventListener('change', e => {
+        const f = e.target.dataset.f; if (!f) return;
+        const w = windows[i];
+        w[f] = f === 'date' ? e.target.value : +e.target.value;
+        if (w.to <= w.from) { if (f === 'from') w.to = Math.min(24, w.from + 1); else w.from = Math.max(0, w.to - 1); }
+        changed();
+      });
+      const del = el.querySelector('[data-act=del]');
+      if (del) del.addEventListener('click', () => { windows.splice(i, 1); changed(); });
+    });
+  }
+
+  async function load(force) {
+    const loc = R.state.loc;
+    const key = R.locKey(loc) + '|' + modelsKey();
+    const out = R.$('#fc-out');
+    if (!force && loading && loading.key === key) return loading.p;
+    out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
+    const opt = { force: !!force };
+    const p = (async () => {
+      const [models, ens, ctx] = await Promise.all([
+        R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.id), opt)])),
+        R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
+        R.fetchJSON(R.api.context(loc), opt).catch(() => null)
+      ]);
+      if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
+      data = { models, ens, ctx, at: R.nowTime() };
+      loadedFor = key;
+      renderResults();
+    })();
+    loading = { key, p };
+    try { await p; } catch (e) { out.innerHTML = R.errorBox('שגיאה בטעינת התחזית: ' + e.message); }
+    finally { loading = null; }
+  }
+
+  function ensembleProb(json, model, w) {
+    if (!json || json._error || !json.hourly) return null;
+    const re = new RegExp('^precipitation(_member\\d+)?(_' + model + ')?$');
+    const keys = Object.keys(json.hourly).filter(k => re.test(k));
+    let yes = 0, n = 0;
+    keys.forEach(k => {
+      const ser = R.series(json, k, '__none__');
+      const s = R.sumVals(R.windowVals(ser, w.date, w.from, w.to), true);
+      if (s.total == null) return;
+      n++; if (s.total >= R.settings.threshold) yes++;
+    });
+    return n >= 5 ? { p: yes / n, n } : null;
+  }
+
+  function verdict(wet, avail) {
+    if (!avail) return { cls: 'v-na', t: 'אין נתונים' };
+    const r = wet / avail;
+    if (r === 0) return { cls: 'v-dry', t: 'יבש' };
+    if (r < 0.34) return { cls: 'v-mostly-dry', t: 'כנראה יבש' };
+    if (r < 0.67) return { cls: 'v-unsure', t: 'לא ודאי' };
+    if (r < 1) return { cls: 'v-mostly-wet', t: 'כנראה תירטבו' };
+    return { cls: 'v-wet', t: 'תירטבו' };
+  }
+
+  function renderResults() {
+    const out = R.$('#fc-out');
+    R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
+    if (!data) return;
+    const ms = R.activeModels();
+    const skill = R.store.get('skill:' + R.locKey(R.state.loc), null);
+    const thr = R.settings.threshold;
+    out.innerHTML = windows.map((w, wi) => {
+      const rows = ms.map(m => {
+        const j = data.models[m.id];
+        const ser = j && !j._error ? R.series(j, 'precipitation', m.id) : null;
+        const vals = R.windowVals(ser, w.date, w.from, w.to);
+        const s = R.sumVals(vals, false);
+        return { m, ser, vals, ...s, err: j && j._error };
+      });
+      const avail = rows.filter(r => r.total != null);
+      const wet = avail.filter(r => r.total >= thr).length;
+      const v = verdict(wet, avail.length);
+      const hours = w.to - w.from;
+      const best = skill && skill.best && rows.some(r => r.m.id === skill.best) ? skill.best : null;
+
+      // Historical calibration of this level of agreement (from the statistics tab, if computed here).
+      let calib = '';
+      if (skill && skill.calib && skill.nModels === avail.length && avail.length === ms.length) {
+        const c = skill.calib[wet];
+        if (c && c[1] >= 4) calib = ` · בעבר, כש-${wet} מתוך ${avail.length} צפו גשם, ירד גשם ב-<b>${R.pct(c[0], c[1])}</b> מהמקרים (${c[1]} ימים)`;
+      }
+
+      const ens = R.ENSEMBLES.map(e => ({ e, r: ensembleProb(data.ens[e.id], e.id, w) })).filter(x => x.r);
+      let ctxLine = '';
+      if (data.ctx) {
+        const tv = R.windowVals(R.series(data.ctx, 'temperature_2m', ''), w.date, w.from, w.to).filter(x => x != null);
+        const gv = R.windowVals(R.series(data.ctx, 'wind_gusts_10m', ''), w.date, w.from, w.to).filter(x => x != null);
+        const pv = R.windowVals(R.series(data.ctx, 'precipitation_probability', ''), w.date, w.from, w.to).filter(x => x != null);
+        const parts = [];
+        if (tv.length) parts.push(`טמפ׳ <b>${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b>`);
+        if (gv.length) parts.push(`משבי רוח עד <b>${Math.round(Math.max(...gv))}</b> קמ״ש`);
+        if (pv.length) parts.push(`הסתברות גשם (תחזית משולבת) עד <b>${Math.round(Math.max(...pv))}%</b>`);
+        ctxLine = parts.map(p => `<span>${p}</span>`).join('');
+      }
+
+      const cards = rows.map(r => `
+        <div class="mcard ${r.total != null && r.total >= thr ? 'wet' : ''}">
+          <div class="mname">${r.m.id === best ? '<span class="star" title="המודל המדויק ביותר במיקום הזה בבדיקה הסטטיסטית">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
+          <div class="mcode">${R.esc(r.m.code)}</div>
+          <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
+          <div class="pill ${R.iClass(r.total == null ? null : Math.max(...r.vals.filter(x => x != null)))}">${r.err ? 'שגיאה' : r.total == null ? 'מחוץ לטווח' : R.iLabel(Math.max(...r.vals.filter(x => x != null)))}</div>
+        </div>`).join('');
+
+      const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('');
+      let body = '';
+      for (let h = w.from; h < w.to; h++) {
+        body += `<tr><th>${R.hh(h)}</th>${rows.map(r => { const x = r.vals[h - w.from]; return `<td class="${R.iClass(x)}">${R.fmtMM(x)}</td>`; }).join('')}</tr>`;
+      }
+      body += `<tr class="tot"><th>סה״כ</th>${rows.map(r => `<td>${R.fmtMM(r.total)}</td>`).join('')}</tr>`;
+
+      // Full-day strip so the user can see whether shifting the activity helps.
+      const strip = rows.map(r => `<div class="srow"><span>${R.esc(r.m.code)}</span><div class="scells">${
+        Array.from({ length: 24 }, (_, h) => { const x = r.ser ? r.ser.get(w.date, h) : null; const inW = h >= w.from && h < w.to;
+          return `<i class="${R.iClass(x)}${inW ? ' inw' : ''}" title="${R.hh(h)} · ${R.fmtMM(x)} מ״מ"></i>`; }).join('')}</div></div>`).join('');
+
+      return `
+      <article class="card wcard" data-wi="${wi}">
+        <header class="wc-head">
+          <div><h3>${R.esc(R.dayLabel(w.date))} · ${R.range(w.from, w.to)}</h3>
+          <p class="muted">${hours} שעות · סה״כ גשם לחלון במ״מ</p></div>
+          <div class="verdict ${v.cls}">${v.t}</div>
+        </header>
+        <div class="agree">
+          <div class="dots">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</div>
+          <span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם (≥${thr} מ״מ)${calib}</span>
+        </div>
+        <div class="mgrid">${cards}</div>
+        ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
+          `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
+        ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
+        <details class="hourly"><summary>פירוט שעתי ויום מלא</summary>
+          <div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${hoursHead}</tr></thead><tbody>${body}</tbody></table></div>
+          <div class="strip"><p class="strip-t">כל היום (החלון שלכם מסומן)</p><div class="srow"><span></span><div class="ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>${strip}</div>
+        </details>
+      </article>`;
+    }).join('');
+  }
+})(window.R);

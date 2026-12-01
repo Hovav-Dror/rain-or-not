@@ -1,0 +1,256 @@
+/* Tab 3: verification statistics over a period — agreement between models and who is right when they disagree. */
+(function (R) {
+  'use strict';
+  const S = R.stats = {};
+  const MAX_LEAD = 7;
+  let res = null, lead = 1, metric = 'cont';
+
+  const METRICS = {
+    cont: { he: 'צדק בימי מחלוקת', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' },
+    acc: { he: 'דיוק כללי (ימים לא טריוויאליים)', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' },
+    csi: { he: 'CSI – ציון פגיעה', fmt: v => v.toFixed(2), max: 1, better: 'high' },
+    pod: { he: 'זיהוי ימי גשם (POD)', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' },
+    far: { he: 'אזעקות שווא (FAR)', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'low' },
+    mae: { he: 'סטייה ממוצעת בימי גשם (מ״מ)', fmt: v => v.toFixed(1), better: 'low' }
+  };
+
+  S.init = function () {
+    R.$('#st-truth').innerHTML = R.TRUTH_SOURCES.map(t => `<option value="${t.id}">${R.esc(t.he)}</option>`).join('');
+    R.$('#st-from-h').innerHTML = R.hourOptions(0, 23, 0);
+    R.$('#st-to-h').innerHTML = R.hourOptions(1, 24, 24);
+    const end = R.addDays(R.todayStr(), -6);
+    R.$('#st-start').value = R.addDays(end, -89); R.$('#st-end').value = end;
+    R.$('#st-start').min = R.$('#st-end').min = '2024-01-01';
+    R.$('#st-start').max = R.$('#st-end').max = R.addDays(R.todayStr(), -1);
+    R.$('#st-period').addEventListener('change', syncPeriod);
+    syncPeriod();
+    R.$('#st-form').addEventListener('submit', e => { e.preventDefault(); run(); });
+    R.$('#st-out').addEventListener('click', e => {
+      const chip = e.target.closest('[data-lead]');
+      if (chip) { lead = +chip.dataset.lead; render(); return; }
+      const day = e.target.closest('[data-day]');
+      if (day && res) R.backtest.open(day.dataset.day, res.from, res.to);
+    });
+    R.$('#st-out').addEventListener('change', e => { if (e.target.id === 'st-metric') { metric = e.target.value; render(); } });
+    R.onLoc(() => { R.$('#st-out').innerHTML = ''; res = null; });
+  };
+
+  function syncPeriod() {
+    const v = R.$('#st-period').value, end = R.addDays(R.todayStr(), -6);
+    R.$('#st-custom').hidden = v !== 'custom';
+    if (v === 'custom') return;
+    if (v === 'season') {
+      // most recent rainy season (Oct 1 – Apr 30) that has started
+      const t = R.todayStr(); const y = +t.slice(0, 4), mo = +t.slice(5, 7);
+      const sy = mo >= 10 ? y : y - 1;
+      const sEnd = sy + 1 + '-04-30';
+      const s = sy + '-10-01', e = sEnd < end ? sEnd : end;
+      // if the current season has under a month of data, use the previous full season
+      if (R.daysBetween(s, e) < 30) { R.$('#st-start').value = (sy - 1) + '-10-01'; R.$('#st-end').value = sy + '-04-30'; }
+      else { R.$('#st-start').value = s; R.$('#st-end').value = e; }
+      return;
+    }
+    R.$('#st-start').value = R.addDays(end, -(+v) + 1); R.$('#st-end').value = end;
+  }
+
+  async function run() {
+    const out = R.$('#st-out');
+    const start = R.$('#st-start').value, end = R.$('#st-end').value;
+    const from = +R.$('#st-from-h').value, to = +R.$('#st-to-h').value;
+    if (!start || !end || start > end) { out.innerHTML = R.errorBox('טווח תאריכים לא תקין'); return; }
+    if (to <= from) { out.innerHTML = R.errorBox('שעת הסיום חייבת להיות אחרי שעת ההתחלה'); return; }
+    if (R.daysBetween(start, end) > 400) { out.innerHTML = R.errorBox('הטווח המקסימלי הוא כשנה'); return; }
+    const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#st-truth').value;
+    out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…`);
+    try {
+      const [prev, truthJ] = await Promise.all([
+        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, end, MAX_LEAD), { ttl: 36e5 })])),
+        R.fetchJSON(R.api.archive(loc, start, end, truthId), { ttl: 36e5 })
+      ]);
+      const args = { start, end, from, to, ms, prev, truthJ, truthId };
+      res = compute(args);
+      res.args = args;
+      res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
+      if (!res.byLead[1].cls.used) throw new Error('לא התקבלו נתוני אמת לתקופה הזו. נסו מקור אמת אחר או תקופה מוקדמת יותר.');
+      saveSkill();
+      render();
+    } catch (e) {
+      out.innerHTML = R.errorBox('שגיאה: ' + e.message);
+    }
+  }
+
+  function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0 }; }
+
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId }) {
+    const thr = R.settings.threshold;
+    const days = R.dateRange(start, end);
+    const tSer = R.series(truthJ, 'precipitation', truthId);
+    const T = days.map(d => R.sumVals(R.windowVals(tSer, d, from, to), true).total);
+    const F = {};
+    ms.forEach(m => {
+      F[m.id] = [];
+      const j = prev[m.id];
+      for (let L = 0; L <= MAX_LEAD; L++) {
+        const ser = j && !j._error ? R.series(j, L ? 'precipitation_previous_day' + L : 'precipitation', m.id) : null;
+        F[m.id][L] = days.map(d => R.sumVals(R.windowVals(ser, d, from, to), true).total);
+      }
+    });
+    const byLead = [];
+    for (let L = 0; L <= MAX_LEAD; L++) {
+      const st = {}; ms.forEach(m => { st[m.id] = blank(); }); st.majority = blank();
+      const calib = Array.from({ length: ms.length + 1 }, () => [0, 0]);
+      const pairs = {}; ms.forEach(a => ms.forEach(b => { pairs[a.id + '|' + b.id] = [0, 0]; }));
+      const cls = { allDry: 0, allWet: 0, split: 0, obsWet: 0, used: 0 };
+      const contested = [];
+      days.forEach((d, i) => {
+        const t = T[i]; if (t == null) return;
+        const tw = t >= thr;
+        const vals = ms.map(m => F[m.id][L][i]);
+        const av = ms.filter((m, k) => vals[k] != null);
+        if (av.length < 2) return;
+        cls.used++; if (tw) cls.obsWet++;
+        const yes = ms.filter((m, k) => vals[k] != null && vals[k] >= thr);
+        const isSplit = yes.length > 0 && yes.length < av.length;
+        const trivial = !tw && yes.length === 0;
+        if (yes.length === 0) cls.allDry++; else if (!isSplit) cls.allWet++; else cls.split++;
+        if (av.length === ms.length) { calib[yes.length][1]++; if (tw) calib[yes.length][0]++; }
+        const score = (s, v) => {
+          const w = v >= thr; s.n++;
+          if (w && tw) s.hit++; else if (!w && tw) s.miss++; else if (w && !tw) s.fa++; else s.cn++;
+          if (isSplit) { s.contN++; if (w === tw) s.contOK++; }
+          if (!trivial) { s.ntN++; if (w === tw) s.ntOK++; }
+          if (tw || w) { s.aeSum += Math.abs(v - t); s.aeN++; }
+        };
+        ms.forEach((m, k) => { if (vals[k] != null) score(st[m.id], vals[k]); });
+        score(st.majority, yes.length * 2 > av.length ? thr : 0); // majority vote as a pseudo-model
+        if (!trivial) ms.forEach((a, ka) => ms.forEach((b, kb) => {
+          if (vals[ka] == null || vals[kb] == null) return;
+          const p = pairs[a.id + '|' + b.id]; p[1]++; if ((vals[ka] >= thr) === (vals[kb] >= thr)) p[0]++;
+        }));
+        if (isSplit) contested.push({ d, t, vals });
+      });
+      Object.values(st).forEach(s => {
+        s.cont = s.contN ? s.contOK / s.contN : null;
+        s.acc = s.ntN ? s.ntOK / s.ntN : null;
+        s.csi = s.hit + s.miss + s.fa ? s.hit / (s.hit + s.miss + s.fa) : null;
+        s.pod = s.hit + s.miss ? s.hit / (s.hit + s.miss) : null;
+        s.far = s.hit + s.fa ? s.fa / (s.hit + s.fa) : null;
+        s.mae = s.aeN ? s.aeSum / s.aeN : null;
+        s.bias = s.hit + s.miss ? (s.hit + s.fa) / (s.hit + s.miss) : null;
+      });
+      byLead.push({ st, calib, pairs, cls, contested });
+    }
+    return { start, end, from, to, ms, days, T, byLead, truthId, thr };
+  }
+
+  function saveSkill() {
+    const L1 = res.byLead[1];
+    const cand = res.ms.map(m => ({ id: m.id, s: L1.st[m.id] })).filter(x => x.s.contN >= 5);
+    cand.sort((a, b) => b.s.cont - a.s.cont);
+    R.store.set('skill:' + R.locKey(R.state.loc), {
+      best: cand.length ? cand[0].id : null, calib: L1.calib, nModels: res.ms.length,
+      period: [res.start, res.end], thr: res.thr, hours: [res.from, res.to]
+    });
+    R.forecast.rerender();
+  }
+
+  const bar = (v, max, color) => `<span class="bar"><i style="width:${v == null ? 0 : Math.max(1, 100 * v / max)}%;${color ? 'background:' + color : ''}"></i></span>`;
+
+  function render() {
+    if (!res) return;
+    const out = R.$('#st-out');
+    const { ms, byLead, thr } = res;
+    const B = byLead[lead];
+    const c = B.cls;
+    const rows = ms.map(m => ({ name: m.he, code: m.code, color: m.color, s: B.st[m.id] }))
+      .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }]);
+    const board = rows.filter(r => r.s.contN).sort((a, b) => b.s.cont - a.s.cont);
+    const M = ms.length;
+    const calibMax = Math.max(1, ...B.calib.map(x => x[1]));
+    const winner = board.find(r => !r.maj);
+
+    // lead curve
+    const met = METRICS[metric];
+    const series = ms.map(m => ({ name: m.code, color: m.color, values: Array.from({ length: MAX_LEAD }, (_, i) => byLead[MAX_LEAD - i].st[m.id][metric]) }));
+    series.push({ name: 'רוב', color: '#94a3b8', dash: true, values: Array.from({ length: MAX_LEAD }, (_, i) => byLead[MAX_LEAD - i].st.majority[metric]) });
+    const xl = Array.from({ length: MAX_LEAD }, (_, i) => R.leadShort(MAX_LEAD - i));
+
+    const pairCell = (a, b) => {
+      if (a.id === b.id) return '<td class="pself">—</td>';
+      const p = B.pairs[a.id + '|' + b.id]; const v = p[1] ? p[0] / p[1] : null;
+      return `<td style="background:${v == null ? 'transparent' : `color-mix(in srgb, var(--acc) ${Math.round(Math.max(0, (v - 0.4) / 0.6) * 85)}%, transparent)`}">${v == null ? '–' : Math.round(v * 100) + '%'}</td>`;
+    };
+
+    const contList = B.contested.slice().reverse().slice(0, 15);
+    out.innerHTML = `
+      ${res.errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(res.errs.join(' · '))}</p>` : ''}
+      <div class="finding card">
+        <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span> · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
+        <h3>${winner ? `כשהמודלים חלוקים, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${Math.round(winner.s.cont * 100)}% מהמקרים` : 'לא נמצאו מספיק ימי מחלוקת בתקופה הזו'}</h3>
+        <div class="kpis">
+          <div><b>${c.used}</b><span>ימים נבדקו</span></div>
+          <div><b>${c.obsWet}</b><span>ימי גשם בפועל</span></div>
+          <div><b>${c.allDry}</b><span>כולם צפו יבש</span></div>
+          <div><b>${c.allWet}</b><span>כולם צפו גשם</span></div>
+          <div class="hl"><b>${c.split}</b><span>ימי מחלוקת</span></div>
+        </div>
+      </div>
+
+      <div class="leads" role="tablist" aria-label="כמה זמן מראש">
+        <span class="muted">תחזית שפורסמה:</span>
+        ${Array.from({ length: MAX_LEAD + 1 }, (_, L) => `<button type="button" data-lead="${L}" class="chip${L === lead ? ' on' : ''}" aria-pressed="${L === lead}">${R.esc(R.leadLabel(L))}</button>`).join('')}
+      </div>
+
+      <div class="two">
+        <section class="card">
+          <h3 class="ch">כשהמודלים לא מסכימים — מי צודק?</h3>
+          <p class="muted small">רק ימים שבהם לפחות מודל אחד צפה גשם ולפחות אחד צפה יבש (${c.split} ימים). ימים שכולם הסכימו לא עוזרים להבדיל בין המודלים.</p>
+          <div class="bars">${board.map(r => `<div class="brow${r.maj ? ' maj' : ''}"><span class="bl"><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></span>${bar(r.s.cont, 1, r.color)}<span class="bv">${Math.round(r.s.cont * 100)}%<small>${r.s.contOK}/${r.s.contN}</small></span></div>`).join('') || '<p class="muted">אין מספיק ימים.</p>'}</div>
+        </section>
+        <section class="card">
+          <h3 class="ch">כמה המודלים מסכימים, ומה קרה בפועל</h3>
+          <p class="muted small">כמה מתוך ${M} המודלים צפו גשם, וכמה פעמים באמת ירד. ימים שבהם כל המודלים זמינים.</p>
+          <div class="calib">${B.calib.map((x, k) => `<div class="crow"><span class="cl">${k}/${M}</span>
+            <span class="cbar"><i class="w" style="width:${100 * x[0] / calibMax}%"></i><i class="d" style="width:${100 * (x[1] - x[0]) / calibMax}%"></i></span>
+            <span class="cv">${x[1] ? `<b>${R.pct(x[0], x[1])}</b> ירד` : '–'} <small>מתוך ${x[1]}</small></span></div>`).join('')}</div>
+          <div class="legend"><span><i style="background:var(--i2)"></i>ירד גשם</span><span><i style="background:var(--line2)"></i>יבש</span></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="row-between"><h3 class="ch">איך הדיוק משתנה ככל שמתקרבים לתאריך</h3>
+          <select id="st-metric" aria-label="מדד">${Object.entries(METRICS).map(([k, v]) => `<option value="${k}"${k === metric ? ' selected' : ''}>${R.esc(v.he)}</option>`).join('')}</select></div>
+        ${R.legend(series)}
+        <div id="st-chart" class="chartbox"></div>
+        <p class="muted small">משמאל: תחזית שפורסמה 7 ימים לפני. מימין: יום לפני. ${met.better === 'high' ? 'גבוה = טוב יותר.' : 'נמוך = טוב יותר.'}</p>
+      </section>
+
+      <section class="card">
+        <h3 class="ch">כל המדדים · ${R.esc(R.leadLabel(lead))}</h3>
+        <div class="scroll"><table class="mtable">
+          <thead><tr><th>מודל</th><th>צדק במחלוקת</th><th>דיוק*</th><th>CSI</th><th>זיהוי גשם</th><th>אזעקות שווא</th><th>הטיה</th><th>סטייה (מ״מ)</th></tr></thead>
+          <tbody>${rows.map(r => { const s = r.s; const p = v => v == null ? '–' : Math.round(v * 100) + '%';
+            return `<tr${r.maj ? ' class="maj"' : ''}><th><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></th><td>${p(s.cont)}</td><td>${p(s.acc)}</td><td>${s.csi == null ? '–' : s.csi.toFixed(2)}</td><td>${p(s.pod)}</td><td>${p(s.far)}</td><td>${s.bias == null ? '–' : s.bias.toFixed(2)}</td><td>${s.mae == null ? '–' : s.mae.toFixed(1)}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="muted small">* דיוק מחושב רק על ימים לא טריוויאליים (שבהם ירד גשם או שלפחות מודל אחד צפה גשם). הטיה &gt; 1: המודל צופה גשם יותר מדי פעמים; &lt; 1: מפספס.</p>
+      </section>
+
+      <section class="card">
+        <h3 class="ch">מי מסכים עם מי</h3>
+        <p class="muted small">אחוז הימים הלא טריוויאליים שבהם שני מודלים הגיעו לאותה מסקנה (גשם / יבש).</p>
+        <div class="scroll"><table class="ptable"><thead><tr><th></th>${ms.map(m => `<th>${R.esc(m.code)}</th>`).join('')}</tr></thead>
+          <tbody>${ms.map(a => `<tr><th>${R.esc(a.he)}</th>${ms.map(b => pairCell(a, b)).join('')}</tr>`).join('')}</tbody></table></div>
+      </section>
+
+      <section class="card">
+        <h3 class="ch">ימי המחלוקת (${B.contested.length})</h3>
+        <p class="muted small">לחצו על יום כדי לראות איך התחזית התפתחה לקראתו.</p>
+        <div class="scroll"><table class="htable clist"><thead><tr><th>תאריך</th><th>בפועל</th>${ms.map(m => `<th>${R.esc(m.code)}</th>`).join('')}</tr></thead>
+        <tbody>${contList.map(x => { const tw = x.t >= thr; return `<tr data-day="${x.d}" tabindex="0"><th>${R.esc(R.dayLabel(x.d))}</th><td class="${R.iClass(x.t)} truthc">${R.fmtMM(x.t)}</td>${x.vals.map(v => `<td class="${v == null ? 'na' : (v >= thr) === tw ? 'good' : 'wrong'}">${R.fmtMM(v)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+        ${B.contested.length > 15 ? '<p class="muted small">מוצגים 15 הימים האחרונים.</p>' : ''}
+        <div class="legend"><span><i style="background:var(--good)"></i>צדק</span><span><i style="background:var(--bad)"></i>טעה</span></div>
+      </section>`;
+    R.lineChart(R.$('#st-chart'), { x: xl, series, yMax: met.max, yFmt: met.max === 1 && metric !== 'csi' ? v => Math.round(v * 100) + '%' : v => +v.toFixed(2) });
+    R.$$('#st-out tr[data-day]').forEach(tr => tr.addEventListener('keydown', e => { if (e.key === 'Enter') tr.click(); }));
+  }
+  S.rerender = () => { if (res) { const { args, errs } = res; res = compute(args); res.args = args; res.errs = errs; saveSkill(); render(); } };
+})(window.R);
