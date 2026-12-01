@@ -74,16 +74,37 @@ window.R = window.R || {};
 
   /* ---------- network ---------- */
   const mem = new Map();
+  /* Open-Meteo rate-limits bursts (HTTP 429), so cap parallel requests and retry transient failures. */
+  const MAX_PARALLEL = 4, RETRIES = 3;
+  let active = 0;
+  const waiting = [];
+  const slot = () => active < MAX_PARALLEL ? (active++, Promise.resolve()) : new Promise(r => waiting.push(r));
+  const release = () => { const next = waiting.shift(); if (next) next(); else active--; };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function fetchOnce(url) {
+    await slot();
+    try {
+      let res;
+      try { res = await fetch(url); } catch (e) { return { retry: true, err: 'אין חיבור לשרת הנתונים' }; }
+      let j = null;
+      try { j = await res.json(); } catch (e) { /* ignore */ }
+      if (res.ok && j && !j.error) return { j };
+      const transient = res.status === 429 || res.status >= 500;
+      const wait = +res.headers.get('Retry-After') || 0;
+      const err = res.status === 429 ? 'שרת הנתונים עמוס כרגע, נסו לרענן בעוד דקה' : ((j && j.reason) || ('שגיאה ' + res.status));
+      return { retry: transient, wait, err };
+    } finally { release(); }
+  }
   R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false } = {}) {
     const hit = mem.get(url);
     if (!force && hit && Date.now() - hit.t < ttl) return hit.p;
     const p = (async () => {
-      let res;
-      try { res = await fetch(url); } catch (e) { throw new Error('אין חיבור לשרת הנתונים'); }
-      let j = null;
-      try { j = await res.json(); } catch (e) { /* ignore */ }
-      if (!res.ok || !j || j.error) throw new Error((j && j.reason) || ('שגיאה ' + res.status));
-      return j;
+      for (let i = 0; ; i++) {
+        const r = await fetchOnce(url);
+        if (r.j) return r.j;
+        if (!r.retry || i >= RETRIES) throw new Error(r.err);
+        await sleep(Math.min(10e3, r.wait * 1e3 || 1000 * 2 ** i) + Math.random() * 300);
+      }
     })();
     mem.set(url, { t: Date.now(), p });
     p.catch(() => mem.delete(url));
