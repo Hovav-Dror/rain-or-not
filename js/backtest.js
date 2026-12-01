@@ -88,16 +88,25 @@
 
     // "Locked in" lead: the earliest lead from which the model stayed correct all the way to the event.
     const summary = ms.map(m => {
-      let lock = -1;
-      for (let L = 0; L <= MAX_LEAD; L++) { const r = ok(fc[m.id][L].total); if (r === true) lock = L; else break; }
+      let lock = -1, noOlder = false;
+      for (let L = 0; L <= MAX_LEAD; L++) {
+        const r = ok(fc[m.id][L].total);
+        if (r === true) { lock = L; continue; }
+        // Stopped because the model's range ends here (no older runs), not because it was wrong.
+        noOlder = r === null && truth.total != null && fc[m.id].slice(L).every(x => x.total == null);
+        break;
+      }
       const avail = fc[m.id].filter(x => x.total != null).length;
       const errs = fc[m.id].map(x => x.total == null || truth.total == null ? null : Math.abs(x.total - truth.total)).filter(x => x != null);
       const mae = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : null;
-      return { m, lock, avail, mae };
-    }).sort((a, b) => b.lock - a.lock || (a.mae ?? 99) - (b.mae ?? 99));
+      // A model that was right in every run it has ranks with those right all week.
+      const rank = noOlder && lock >= 0 ? MAX_LEAD : lock;
+      return { m, lock, noOlder, rank, avail, mae };
+    }).sort((a, b) => b.rank - a.rank || b.lock - a.lock || (a.mae ?? 99) - (b.mae ?? 99));
 
     const lockTxt = s => s.avail === 0 ? 'אין נתונים לתאריך הזה' :
       s.lock < 0 ? 'טעה גם בתחזית של אותו יום' :
+      s.noOlder ? `צדק בכל הריצות שיש לו (טווח המודל מגיע רק עד ${R.leadLabel(s.lock)})` :
       s.lock === 0 ? 'צדק רק בתחזית של אותו יום' :
       `צדק כבר ${R.leadLabel(s.lock)}${s.lock === MAX_LEAD ? ' (ואולי קודם)' : ''} ולא שינה דעה`;
 

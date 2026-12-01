@@ -98,7 +98,9 @@
     const byLead = [];
     for (let L = 0; L <= MAX_LEAD; L++) {
       const st = {}; ms.forEach(m => { st[m.id] = blank(); }); st.majority = blank();
-      const calib = Array.from({ length: ms.length + 1 }, () => [0, 0]);
+      // Calibrate over the models that have data at this lead (some, e.g. ARPEGE, don't reach 4+ days).
+      const calMs = ms.filter(m => F[m.id][L].some(v => v != null));
+      const calib = Array.from({ length: calMs.length + 1 }, () => [0, 0]);
       const pairs = {}; ms.forEach(a => ms.forEach(b => { pairs[a.id + '|' + b.id] = [0, 0]; }));
       const cls = { allDry: 0, allWet: 0, split: 0, obsWet: 0, used: 0 };
       const contested = [];
@@ -113,7 +115,7 @@
         const isSplit = yes.length > 0 && yes.length < av.length;
         const trivial = !tw && yes.length === 0;
         if (yes.length === 0) cls.allDry++; else if (!isSplit) cls.allWet++; else cls.split++;
-        if (av.length === ms.length) { calib[yes.length][1]++; if (tw) calib[yes.length][0]++; }
+        if (calMs.every(m => F[m.id][L][i] != null)) { const k = calMs.filter(m => F[m.id][L][i] >= thr).length; calib[k][1]++; if (tw) calib[k][0]++; }
         const score = (s, v) => {
           const w = v >= thr; s.n++;
           if (w && tw) s.hit++; else if (!w && tw) s.miss++; else if (w && !tw) s.fa++; else s.cn++;
@@ -138,7 +140,7 @@
         s.mae = s.aeN ? s.aeSum / s.aeN : null;
         s.bias = s.hit + s.miss ? (s.hit + s.fa) / (s.hit + s.miss) : null;
       });
-      byLead.push({ st, calib, pairs, cls, contested });
+      byLead.push({ st, calib, calMs, pairs, cls, contested });
     }
     return { start, end, from, to, ms, days, T, byLead, truthId, thr };
   }
@@ -148,7 +150,7 @@
     const cand = res.ms.map(m => ({ id: m.id, s: L1.st[m.id] })).filter(x => x.s.contN >= 5);
     cand.sort((a, b) => b.s.cont - a.s.cont);
     R.store.set('skill:' + R.locKey(R.state.loc), {
-      best: cand.length ? cand[0].id : null, calib: L1.calib, nModels: res.ms.length,
+      best: cand.length ? cand[0].id : null, calib: L1.calib, nModels: L1.calMs.length,
       period: [res.start, res.end], thr: res.thr, hours: [res.from, res.to]
     });
     R.forecast.rerender();
@@ -165,7 +167,8 @@
     const rows = ms.map(m => ({ name: m.he, code: m.code, color: m.color, s: B.st[m.id] }))
       .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }]);
     const board = rows.filter(r => r.s.contN).sort((a, b) => b.s.cont - a.s.cont);
-    const M = ms.length;
+    const M = B.calMs.length;
+    const calOut = ms.filter(m => !B.calMs.includes(m));
     const calibMax = Math.max(1, ...B.calib.map(x => x[1]));
     const winner = board.find(r => !r.maj);
 
@@ -209,7 +212,7 @@
         </section>
         <section class="card">
           <h3 class="ch">כמה המודלים מסכימים, ומה קרה בפועל</h3>
-          <p class="muted small">כמה מתוך ${M} המודלים צפו גשם, וכמה פעמים באמת ירד. ימים שבהם כל המודלים זמינים.</p>
+          <p class="muted small">כמה מתוך ${M} המודלים צפו גשם, וכמה פעמים באמת ירד. ימים שבהם כל המודלים זמינים.${calOut.length === 1 ? ` מודל ${R.esc(calOut[0].he)} לא נכלל: אין לו תחזיות מוקדמות כל כך.` : calOut.length ? ` המודלים ${R.esc(calOut.map(m => m.he).join(', '))} לא נכללים: אין להם תחזיות מוקדמות כל כך.` : ''}</p>
           <div class="calib">${B.calib.map((x, k) => `<div class="crow"><span class="cl">${k}/${M}</span>
             <span class="cbar"><i class="w" style="width:${100 * x[0] / calibMax}%"></i><i class="d" style="width:${100 * (x[1] - x[0]) / calibMax}%"></i></span>
             <span class="cv">${x[1] ? `<b>${R.pct(x[0], x[1])}</b> ירד` : '–'} <small>מתוך ${x[1]}</small></span></div>`).join('')}</div>
