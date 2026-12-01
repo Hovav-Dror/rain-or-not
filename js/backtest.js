@@ -5,6 +5,16 @@
   const MAX_LEAD = 7;
   const VARS = ['precipitation', 'temperature_2m', 'apparent_temperature'];
   let last = null;
+  // Same-day rows: single past runs from N hours before the window starts (Open-Meteo keeps runs from about early 2026).
+  const SUB_HOURS = [18, 12, 6];
+  const GLOBAL_RUN = { gfs_seamless: 'gfs_global', icon_seamless: 'icon_global', gem_seamless: 'gem_global', meteofrance_seamless: 'meteofrance_arpege_world' };
+  /** Table rows, oldest first: 7..1 days before, then 18/12/6 hours before the window, then the same-day run. */
+  const leadRows = () => [
+    ...Array.from({ length: MAX_LEAD }, (_, i) => MAX_LEAD - i).map(L => ({ k: 'd' + L, label: R.leadLabel(L), get: m => last.fc[m.id][L] })),
+    ...SUB_HOURS.map(H => ({ k: 'h' + H, label: H + ' שעות לפני', sub: true, get: m => (last.fcH[m.id] || {})[H] || EMPTY })),
+    { k: 'd0', label: R.leadLabel(0), get: m => last.fc[m.id][0] }
+  ].filter(r => !r.sub || last.ms.some(m => r.get(m).total != null || r.get(m).tvals.some(v => v != null)));
+  const EMPTY = { vals: [], total: null, tvals: [], avals: [] };
   let tView = 'temp';    // temperature section: temp | feel
   let hView = 'rain';    // hourly detail: rain | temp | feel
   const seg = (attr, cur, opts) => `<div class="seg" role="group">${Object.entries(opts).map(([k, t]) =>
@@ -25,13 +35,13 @@
       const [f, t] = b.dataset.btPreset.split('-').map(Number);
       R.$('#bt-from').value = f; R.$('#bt-to').value = t;
     }));
-    R.$('#bt-out').addEventListener('change', e => { if (e.target.id === 'bt-lead' && last) renderHourly(+e.target.value); });
+    R.$('#bt-out').addEventListener('change', e => { if (e.target.id === 'bt-lead' && last) renderHourly(e.target.value); });
     R.$('#bt-out').addEventListener('click', e => {
       if (!last) return;
       const t = e.target.closest('[data-tview]'), h = e.target.closest('[data-bhview]');
       const mark = (sel, v) => R.$('#bt-out').querySelectorAll(sel).forEach(b => { const on = b.getAttribute(sel.slice(1, -1)) === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
       if (t) { tView = t.dataset.tview; mark('[data-tview]', tView); renderTemp(); }
-      if (h) { hView = h.dataset.bhview; mark('[data-bhview]', hView); renderHourly(+R.$('#bt-lead').value); }
+      if (h) { hView = h.dataset.bhview; mark('[data-bhview]', hView); renderHourly(R.$('#bt-lead').value); }
     });
     R.onLoc(() => { R.$('#bt-out').innerHTML = ''; last = null; });
   };
@@ -72,6 +82,7 @@
           fc[m.id][L] = { vals, total: R.sumVals(vals, true).total, tvals: at('temperature_2m', L), avals: at('apparent_temperature', L) };
         }
       });
+      const fcH = await subDay(loc, ms, date, from, to);
       const tj = truthJ && !truthJ._error ? truthJ : null;
       const tvals = R.windowVals(tj ? R.series(tj, 'temperature_2m', truthId) : null, date, from, to);
       const avals = R.windowVals(tj ? R.series(tj, 'apparent_temperature', truthId) : null, date, from, to);
@@ -94,12 +105,47 @@
         }
       }
       truth.tvals = tvals; truth.avals = avals;
+      truth.tsrc = R.TRUTH_SOURCES.find(t => t.id === truthId).he; truth.tstation = false;
+      if (gauge) {  // station temperature when it covers every hour, or when ERA5 has nothing yet
+        const gt = R.windowVals(gauge.tser, date, from, to), ga = R.windowVals(gauge.fser, date, from, to);
+        if (gt.every(v => v != null) || (!tvals.some(v => v != null) && gt.some(v => v != null))) {
+          truth.tvals = gt; truth.avals = ga; truth.tstation = true;
+          truth.tsrc = `תחנת השמ״מ ב${gauge.st.he}, ${Math.round(gauge.km)} ק״מ. מקור הנתונים: השירות המטאורולוגי`;
+        }
+      }
       const errs = ms.filter(m => prev[m.id] && prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
-      last = { date, from, to, ms, fc, truth, errs };
+      last = { date, from, to, ms, fc, fcH, truth, errs };
       render();
     } catch (e) {
       out.innerHTML = R.errorBox('שגיאה: ' + e.message);
     }
+  }
+
+  /** fcH[model][H]: the latest run at least H hours before the window starts (falls back one cycle, e.g. GEM runs 00/12 only). */
+  async function subDay(loc, ms, date, from, to) {
+    const out = {};
+    const start = R.localToUTC(date, from), end = R.localToUTC(date, to);
+    if (!start || !end || date < '2026-01-01') return out;
+    const vars = VARS;
+    const jobs = [];
+    ms.forEach(m => SUB_HOURS.forEach(H => jobs.push((async () => {
+      const t = new Date(start.getTime() - H * 36e5);
+      t.setUTCHours(Math.floor(t.getUTCHours() / 6) * 6, 0, 0, 0);
+      for (let back = 0; back < 2; back++) {
+        const run = new Date(t.getTime() - back * 6 * 36e5);
+        const hours = Math.ceil((end - run) / 36e5) + 1;
+        try {
+          const j = await R.fetchJSON(R.api.single(loc, GLOBAL_RUN[m.id] || m.id, run.toISOString().slice(0, 13) + ':00', hours, vars), { ttl: 864e5 });
+          const at = v => R.windowVals(R.series(j, v, GLOBAL_RUN[m.id] || m.id), date, from, to);
+          const vals = at('precipitation');
+          (out[m.id] = out[m.id] || {})[H] = { vals, total: R.sumVals(vals, true).total, tvals: at('temperature_2m'), avals: at('apparent_temperature'),
+            run: run.toISOString().slice(11, 13) + ':00 UTC, ' + R.ddmm(run.toISOString().slice(0, 10)) };
+          return;
+        } catch (e) { /* run not kept, or not run at this cycle: try the previous one */ }
+      }
+    })())));
+    await Promise.all(jobs);
+    return out;
   }
 
   function render() {
@@ -134,15 +180,17 @@
       `צדק כבר ${R.leadLabel(s.lock)}${s.lock === MAX_LEAD ? ' (ואולי קודם)' : ''} ולא שינה דעה`;
 
     const rows = [];
-    for (let L = MAX_LEAD; L >= 0; L--) {
-      const vals = ms.map(m => fc[m.id][L].total);
+    const LR = leadRows();
+    for (const r of LR) {
+      const ents = ms.map(m => r.get(m)), vals = ents.map(e => e.total);
       const av = vals.filter(v => v != null);
       const k = av.filter(v => v >= thr).length;
-      rows.push(`<tr><th>${R.esc(R.leadLabel(L))}</th>${vals.map(v => {
+      rows.push(`<tr${r.sub ? ' class="subd"' : ''}><th>${R.esc(r.label)}</th>${vals.map((v, i) => {
         const c = ok(v);
-        return `<td class="${R.iClass(v)}"><span class="mk ${c === true ? 'ok' : c === false ? 'bad' : ''}">${c === true ? '✓' : c === false ? '✗' : ''}</span>${R.fmtMM(v)}</td>`;
+        return `<td class="${R.iClass(v)}"${ents[i].run ? ` title="ריצת ${R.esc(ents[i].run)}"` : ''}><span class="mk ${c === true ? 'ok' : c === false ? 'bad' : ''}">${c === true ? '✓' : c === false ? '✗' : ''}</span>${R.fmtMM(v)}</td>`;
       }).join('')}<td class="cons">${av.length ? k + '/' + av.length : '–'}</td></tr>`);
     }
+    if (truth.total != null) rows.push(`<tr class="actual"><th>בפועל</th><td colspan="${ms.length}" class="${R.iClass(truth.total)}"><b>${R.fmtMM(truth.total)} מ״מ</b> · ${tw ? 'ירד גשם' : 'נשאר יבש'}</td><td></td></tr>`);
 
     const series = ms.map(m => ({ name: m.code, color: m.color, values: Array.from({ length: MAX_LEAD + 1 }, (_, i) => fc[m.id][MAX_LEAD - i].total) }));
     const xl = Array.from({ length: MAX_LEAD + 1 }, (_, i) => R.leadShort(MAX_LEAD - i));
@@ -168,7 +216,7 @@
 
       <section class="card">
         <h3 class="ch">התחזית לחלון, לפי כמה זמן מראש פורסמה</h3>
-        <p class="muted small">כל שורה היא הריצה שפורסמה כך וכך ימים לפני השעה המבוקשת. ✓ = צדק לגבי ״גשם / לא גשם״.</p>
+        <p class="muted small">כל שורה היא הריצה שפורסמה כך וכך ימים לפני השעה המבוקשת${LR.some(r => r.sub) ? '. שורות ״שעות לפני״: הריצה האחרונה שהתחילה לפחות כך וכך שעות לפני תחילת החלון (בדרך כלל היא מתפרסמת 3–6 שעות אחרי שהתחילה)' : ''}. ✓ = צדק לגבי ״גשם / לא גשם״.</p>
         <div class="scroll"><table class="htable bt">
           <thead><tr><th>מתי פורסם</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}<th>צופים גשם</th></tr></thead>
           <tbody>${rows.join('')}</tbody></table></div>
@@ -189,12 +237,12 @@
       <section class="card">
         <div class="row-between"><h3 class="ch">פירוט שעתי</h3>
           ${seg('data-bhview', hView, { rain: 'גשם', temp: 'טמפרטורה', feel: 'מורגש' })}
-          <label class="inline">ריצה: <select id="bt-lead">${Array.from({ length: MAX_LEAD + 1 }, (_, L) => `<option value="${L}"${L === 1 ? ' selected' : ''}>${R.esc(R.leadLabel(L))}</option>`).join('')}</select></label></div>
+          <label class="inline">ריצה: <select id="bt-lead">${LR.map(r => `<option value="${r.k}"${r.k === 'd1' ? ' selected' : ''}>${R.esc(r.label)}</option>`).join('')}</select></label></div>
         <div id="bt-hourly"></div>
       </section>`;
     renderTemp();
     R.lineChart(R.$('#bt-chart'), { x: xl, series, ref: truth.total != null ? { value: truth.total, label: 'בפועל ' + R.fmtMM(truth.total) + ' מ״מ' } : null, yFmt: v => +v.toFixed(1) });
-    renderHourly(1);
+    renderHourly('d1');
   }
 
   /* Hourly error of a forecast against what happened, averaged over the window's hours. */
@@ -208,34 +256,37 @@
     const av = act.filter(v => v != null);
     let best = null;
     const rows = [];
-    for (let L = MAX_LEAD; L >= 0; L--) {
-      rows.push(`<tr><th>${R.esc(R.leadLabel(L))}</th>${ms.map(m => {
-        const f = fc[m.id][L][key], mean = R.mean(f), e = has ? tErr(f, act) : null;
-        if (L === 1 && e != null && (!best || e < best.e)) best = { m, e };
+    for (const r of leadRows()) {
+      rows.push(`<tr${r.sub ? ' class="subd"' : ''}><th>${R.esc(r.label)}</th>${ms.map(m => {
+        const f = r.get(m)[key], mean = R.mean(f), e = has ? tErr(f, act) : null;
+        if (r.k === 'd1' && e != null && (!best || e < best.e)) best = { m, e };
         return `<td class="tcell">${R.fmtT(mean)}${e == null ? '' : `<small class="${errCls(e)}">סטייה ${e.toFixed(1)}°</small>`}</td>`;
       }).join('')}</tr>`);
     }
+    if (has) rows.push(`<tr class="actual"><th>בפועל</th><td colspan="${ms.length}"><b>ממוצע ${R.fmtT(R.mean(av))}</b> · בין <span dir="ltr">${R.fmtT(Math.min(...av))}</span> ל-<span dir="ltr">${R.fmtT(Math.max(...av))}</span></td></tr>`);
     R.$('#bt-temp').innerHTML = `
       <p>${has ? `בפועל: <b>ממוצע ${R.fmtT(R.mean(av))}</b>, בין <span dir="ltr">${R.fmtT(Math.min(...av))}</span> ל-<span dir="ltr">${R.fmtT(Math.max(...av))}</span>
-        <span class="muted small">(${R.esc(R.TRUTH_SOURCES.find(t => t.id === R.$('#bt-truth').value).he)})</span>`
-        : '<span class="muted">אין עדיין נתוני אמת לטמפרטורה בתאריך הזה (ERA5 מתעדכן בעיכוב של כ-5 ימים). מוצגות רק התחזיות.</span>'}</p>
+        <span class="muted small">(${R.esc(truth.tsrc)})</span>`
+        : '<span class="muted">אין עדיין נתוני אמת לטמפרטורה בתאריך הזה: ERA5 מתעדכן בעיכוב של כ-5 ימים, ואין תחנה של השמ״מ עד 10 ק״מ עם נתונים לשעות האלה. מוצגות רק התחזיות.</span>'}</p>
       ${best ? `<p class="small">הכי קרוב בתחזית מיום לפני: <b>${R.esc(best.m.he)}</b> <small>${R.esc(best.m.code)}</small>, עם סטייה ממוצעת של ${best.e.toFixed(1)}° לשעה.</p>` : ''}
       <div class="scroll"><table class="htable bt">
         <thead><tr><th>מתי פורסם</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}</tr></thead>
         <tbody>${rows.join('')}</tbody></table></div>
       <p class="muted small">בכל תא: ממוצע הטמפרטורה ${tView === 'feel' ? 'המורגשת ' : ''}שנחזתה לחלון${has ? ', ומתחתיו בכמה מעלות התחזית טעתה בממוצע בכל שעה' : ''}.
-        ${tView === 'feel' ? '״מורגש״ משקלל טמפרטורה, לחות, רוח ושמש.' : ''} ״בפועל״ הוא ממוצע של משבצת ברוחב קילומטרים ולא תחנת מדידה, ולכן ייתכן הבדל של מעלה או שתיים.</p>`;
+        ${tView === 'feel' ? '״מורגש״ משקלל טמפרטורה, לחות ורוח.' : ''} ${truth.tstation ? '״בפועל״ נמדד בתחנה, שעשויה להיות חמה או קרה מעט מהמקום שבחרתם.' : '״בפועל״ הוא ממוצע של משבצת ברוחב קילומטרים ולא תחנת מדידה, ולכן ייתכן הבדל של מעלה או שתיים.'}</p>`;
   }
 
-  function renderHourly(L) {
-    const { from, to, ms, fc, truth } = last;
+  function renderHourly(k) {
+    const { from, to, ms, truth } = last;
+    const lr = leadRows().find(r => r.k === k) || leadRows()[0];
+    const F = m => lr.get(m);
     if (hView !== 'rain') {
       const key = hView === 'temp' ? 'tvals' : 'avals', act = truth[key] || [];
       const hasA = act.some(v => v != null);
       let tb = '';
       for (let h = from; h < to; h++) {
         const i = h - from;
-        tb += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = fc[m.id][L][key][i]; const d = v == null || act[i] == null ? null : Math.abs(v - act[i]);
+        tb += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = F(m)[key][i]; const d = v == null || act[i] == null ? null : Math.abs(v - act[i]);
           return `<td class="${errCls(d)}">${R.fmtT(v)}</td>`; }).join('')}${hasA ? `<td class="truthc"><b>${R.fmtT(act[i])}</b></td>` : ''}</tr>`;
       }
       R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}${hasA ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${tb}</tbody></table></div>
@@ -246,9 +297,9 @@
     let body = '';
     for (let h = from; h < to; h++) {
       const i = h - from;
-      body += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = fc[m.id][L].vals[i]; return `<td class="${R.iClass(v)}">${R.iCell(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.iCell(truth.vals[i])}</td>` : ''}</tr>`;
+      body += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = F(m).vals[i]; return `<td class="${R.iClass(v)}">${R.iCell(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.iCell(truth.vals[i])}</td>` : ''}</tr>`;
     }
-    body += `<tr class="tot"><th>סה״כ</th>${ms.map(m => `<td>${R.fmtMM(fc[m.id][L].total)}</td>`).join('')}${hasT ? `<td>${R.fmtMM(truth.total)}</td>` : ''}</tr>`;
+    body += `<tr class="tot"><th>סה״כ</th>${ms.map(m => `<td>${R.fmtMM(F(m).total)}</td>`).join('')}${hasT ? `<td>${R.fmtMM(truth.total)}</td>` : ''}</tr>`;
     R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}${hasT ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
   B.rerender = () => { if (last) render(); };

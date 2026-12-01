@@ -140,6 +140,8 @@ window.R = window.R || {};
     }
     return null;
   };
+  /** UTC Date of local wall-clock hour h on date (Asia/Jerusalem). */
+  R.localToUTC = (date, h) => { const k = utcHourEnding(date, h); return k ? new Date(Date.parse(k + ':00:00Z') + 36e5) : null; };
   R.ims = {
     /** Nearest IMS rain gauge within GAUGE_KM, with an hourly series in the site's convention, or null. */
     async gauge(loc) {
@@ -149,11 +151,12 @@ window.R = window.R || {};
         if (!n || n.km > GAUGE_KM) return null;
         const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
         const t0 = Date.parse(j.start + ':00:00Z');
-        return { st: n.s, km: n.km, ser: { get: (date, h) => {
-          const k = utcHourEnding(date, h); if (!k) return null;
-          const v = j.rain[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
+        const mk = arr => ({ get: (date, h) => {
+          const k = arr && utcHourEnding(date, h); if (!k) return null;
+          const v = arr[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
           return v == null ? null : v;
-        } } };
+        } });
+        return { st: n.s, km: n.km, ser: mk(j.rain), tser: mk(j.temp), fser: mk(j.feel) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
     },
     /** IMS forecast for the nearest IMS town within 15 km: {place, km, issued, ser: {rain, temp, chance}} or null. */
@@ -178,6 +181,8 @@ window.R = window.R || {};
       ...ll(loc), models: model, start_date: start, end_date: end,
       hourly: vars.flatMap(v => [v].concat(Array.from({ length: maxLead }, (_, i) => v + '_previous_day' + (i + 1)))).join(',')
     }),
+    /** One past model run (Open-Meteo keeps them from about early 2026). run: UTC "YYYY-MM-DDTHH:00". */
+    single: (loc, model, run, hours, vars) => 'https://single-runs-api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: vars.join(','), models: model, run, forecast_hours: hours }),
     archive: (loc, start, end, model, vars = ['precipitation']) => 'https://archive-api.open-meteo.com/v1/archive?' + q({ ...ll(loc), hourly: vars.join(','), models: model, start_date: start, end_date: end }),
     geocode: name => 'https://geocoding-api.open-meteo.com/v1/search?' + q({ name, count: 10, language: 'he', countryCode: 'IL', format: 'json' })
   };

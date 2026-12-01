@@ -271,3 +271,5 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
   .mval{font-size:19px}
   .mcard .pill{padding:2px 4px;font-size:11px}
 }
+.htable tr.subd th{font-weight:500;font-size:13px;color:var(--mute)}
+.htable tr.actual th,.htable tr.actual td{border-top:2px solid var(--line2);font-weight:700}

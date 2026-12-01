@@ -8,7 +8,9 @@
 
 Writes into DATA (default /srv/static/weather-data):
   public/stations.json        gauge stations with coordinates and the first hour collected
-  public/obs/<station>.json   {"start": "YYYY-MM-DDTHH" UTC, "rain": [hourly mm or null, ...]}
+  public/obs/<station>.json   {"start": "YYYY-MM-DDTHH" UTC, "rain": [...], "temp": [...], "feel": [...]}
+                              index i = the UTC hour start+i: rain total in that hour (only if all six 10-minute values
+                              arrived); temp and feel (apparent temperature) at the end of that hour
   public/fc/index.json        forecast places [{lid, name, lat, lon}] and the time of the last run
   public/fc/<lid>.json        {"issued", "time": [local "YYYY-MM-DDTHH:00"], "rain": [], "temp": [], "chance": []}
   raw/obs-recent.json         10-minute values of the last two days, so a later run can complete an hour
@@ -16,7 +18,7 @@ Writes into DATA (default /srv/static/weather-data):
 public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it into each release).
 Data: Israel Meteorological Service. Python 3 standard library only.
 """
-import datetime as dt, gzip, json, os, sys, time, urllib.request, xml.etree.ElementTree as ET
+import datetime as dt, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 DATA = os.environ.get('IMS_DATA', '/srv/static/weather-data')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +59,18 @@ def hour_key(t):  # UTC datetime -> "YYYY-MM-DDTHH"
     return t.strftime('%Y-%m-%dT%H')
 
 
+def num(v):
+    v = (v or '').strip()
+    return float(v) if v else None
+
+
+def apparent(t, rh, ws):
+    """Apparent temperature (Steadman, as Open-Meteo's apparent_temperature): air temp, humidity %, wind m/s."""
+    if None in (t, rh, ws): return None
+    e = rh / 100 * 6.105 * math.exp(17.27 * t / (237.7 + t))
+    return round(t + 0.33 * e - 0.70 * ws - 4.0, 1)
+
+
 def obs():
     root = ET.fromstring(get(OBS_URL))
     touched = {}  # station -> set of hour keys
@@ -71,7 +85,9 @@ def obs():
             irregular.add(int(stn)); continue
         start = end - dt.timedelta(minutes=10)            # a 10-minute value belongs to the hour it started in
         hk, slot = hour_key(start), start.minute // 10    # slot 0..5
-        raw.setdefault(stn, {}).setdefault(hk, {})[str(slot)] = float(rain)
+        t = num(o.findtext('TD'))
+        raw.setdefault(stn, {}).setdefault(hk, {})[str(slot)] = {
+            'r': float(rain), 't': t, 'f': apparent(t, num(o.findtext('RH')), num(o.findtext('WS')))}
         touched.setdefault(stn, set()).add(hk)
     old = hour_key(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=48))
     for hrs in raw.values():
@@ -85,14 +101,17 @@ def obs():
         path = f'{DATA}/public/obs/{stn}.json'
         cur = load(path, None)
         for hk in sorted(hours):
-            slots = raw[stn][hk]
-            val = round(sum(slots.values()), 2) if len(slots) == 6 else None  # only complete hours count
+            slots = {k: (v if isinstance(v, dict) else {'r': v}) for k, v in raw[stn][hk].items()}
+            vals = {'rain': round(sum(v['r'] for v in slots.values()), 2) if len(slots) == 6 else None,  # complete hours only
+                    'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}       # at the end of the hour
             t = dt.datetime.strptime(hk, '%Y-%m-%dT%H')
             if cur is None: cur = {'start': hk, 'rain': []}
             i = int((t - dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H')).total_seconds() // 3600)
             if i < 0: continue
-            cur['rain'].extend([None] * (i + 1 - len(cur['rain'])))
-            cur['rain'][i] = val
+            for k, v in vals.items():
+                arr = cur.setdefault(k, [])
+                arr.extend([None] * (i + 1 - len(arr)))
+                arr[i] = v
         save(path, cur)
         s = stations.get(int(stn))
         if s is not None and 'from' not in s: s['from'] = cur['start']
