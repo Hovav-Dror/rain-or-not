@@ -22,6 +22,8 @@ BASE=${W_BASE:-/srv/static}
 URL=${W_URL-https://numbersguys.com/weather/}
 KEEP=${W_KEEP:-5}
 NAME=weather
+IMS_DATA=${W_IMS_DATA:-$BASE/weather-data}
+IMS_BIN=${W_IMS_BIN:-weather-ims}   # relative to the remote home directory
 LINK="$BASE/$NAME"
 RELS="$BASE/$NAME-releases"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -64,7 +66,7 @@ check_live() {
   cmp -s "$tmpd/index.html" "$SITE/index.html" || { rm -rf "$tmpd"; die "the live home page is not this build (cache, wrong symlink or nginx root?)"; }
   rm -rf "$tmpd"
   echo "home page: matches this build"
-  for f in js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html; do
+  for f in js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html ims/stations.json ims/fc/index.json; do
     curl -fsS --max-time 20 -o /dev/null "$URL$f" || die "missing on the live site: $f"
     echo "ok: $f  ($(header "$URL$f" content-type))"
   done
@@ -127,6 +129,12 @@ got="$(remote "cd $(q "$REL") && find . -type f | wc -l" | tr -d ' ')"
 [ "$got" = "$want" ] || die "the new release has $got files, the build has $want; the live site is unchanged"
 remote "cat $(q "$REL/index.html")" | cmp -s - "$SITE/index.html" || die "index.html on the server differs from the build; the live site is unchanged"
 echo "verified: $got files"
+
+# IMS data: the cron collector (server/ims-collect.py) writes into $IMS_DATA; each release links it as ims/.
+say "IMS collector"
+rsync -a "$ROOT/server/" "$HOST:$IMS_BIN/" || die "could not copy the IMS collector"
+remote "mkdir -p $(q "$IMS_DATA/public") && ln -sfn $(q "$IMS_DATA/public") $(q "$REL/ims")"
+echo "collector in $IMS_BIN, data linked as $REL/ims"
 
 say "Switching"
 switch_to "$REL"

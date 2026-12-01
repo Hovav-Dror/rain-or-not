@@ -85,13 +85,14 @@
     out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
     const opt = { force: !!force };
     const p = (async () => {
-      const [models, ens, ctx] = await Promise.all([
+      const [models, ens, ctx, ims] = await Promise.all([
         R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.id), opt)])),
         R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
-        R.fetchJSON(R.api.context(loc), opt).catch(() => null)
+        R.fetchJSON(R.api.context(loc), opt).catch(() => null),
+        R.ims.forecast(loc)
       ]);
       if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
-      data = { models, ens, ctx, at: R.nowTime() };
+      data = { models, ens, ctx, ims, at: R.nowTime() };
       loadedFor = key;
       renderResults();
     })();
@@ -173,6 +174,22 @@
         : '';
 
       const ens = R.ENSEMBLES.map(e => ({ e, r: ensembleProb(data.ens[e.id], e.id, w) })).filter(x => x.r);
+      // IMS forecast for the nearest IMS town: shown for comparison, not counted in the vote or the ranking.
+      let imsLine = '';
+      if (data.ims) {
+        const I = data.ims, iv = R.windowVals(I.ser.rain, w.date, w.from, w.to), it = R.sumVals(iv, true);
+        const tv = R.windowVals(I.ser.temp, w.date, w.from, w.to).filter(x => x != null);
+        const cv = R.windowVals(I.ser.chance, w.date, w.from, w.to).filter(x => x != null);
+        const peak = Math.max(...iv.filter(x => x != null));
+        const where = `${R.esc(I.place.name)}${I.km >= 1.5 ? ` (${Math.round(I.km)} ק״מ)` : ''}`;
+        imsLine = `<div class="imsrow"><span class="imsname">השירות המטאורולוגי</span><span class="muted small">תחזית ל${where}</span>` + (it.total == null
+          ? `<span class="muted">${it.n ? 'רק חלק מהשעות בטווח התחזית שלו' : 'מחוץ לטווח התחזית שלו (עד כשבוע, מהשעה הקרובה)'}</span>`
+          : `<span><b class="${it.total >= thr ? 'wetc' : ''}">${R.fmtMM(it.total)}</b> מ״מ</span>` +
+            (peak >= 0.05 ? `<span class="pill ${R.iClass(peak)}"><small>שיא: </small>${R.iLabel(peak)}</span>` : '') +
+            (cv.length ? `<span>הסתברות גשם עד <b>${Math.round(Math.max(...cv))}%</b></span>` : '') +
+            (tv.length ? `<span>טמפ׳ <b dir="ltr">${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b></span>` : '')) +
+          `<span class="muted small imsnote">לא נכלל בספירה ובדירוג (אין עדיין ארכיון של התחזיות שלו). מקור: השירות המטאורולוגי</span></div>`;
+      }
       let ctxLine = '';
       if (data.ctx) {
         const tv = R.windowVals(R.series(data.ctx, 'temperature_2m', ''), w.date, w.from, w.to).filter(x => x != null);
@@ -201,16 +218,16 @@
           })()}
         </div>`).join('');
 
-      const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('') + (hView === 'rain' ? '' : '<th><span class="mh"><b>חציון</b><small>המודלים</small></span></th>');
+      const hoursHead = ms.map(m => `<th>${R.modelHead(m)}</th>`).join('') + (hView === 'rain' ? (data.ims ? '<th class="imsc"><span class="mh"><b>שמ״מ</b><small>IMS</small></span></th>' : '') : '<th><span class="mh"><b>חציון</b><small>המודלים</small></span></th>');
       let body = '';
       const tKey = hView === 'temp' ? 'tvals' : 'avals', tMed = hView === 'temp' ? medT : medA;
       for (let h = w.from; h < w.to; h++) {
         const i = h - w.from;
         body += hView === 'rain'
-          ? `<tr><th>${R.hh(h)}</th>${rows.map(r => { const x = r.vals[i]; return `<td class="${R.iClass(x)}">${R.iCell(x)}</td>`; }).join('')}</tr>`
+          ? `<tr><th>${R.hh(h)}</th>${rows.map(r => { const x = r.vals[i]; return `<td class="${R.iClass(x)}">${R.iCell(x)}</td>`; }).join('')}${data.ims ? (x => `<td class="${R.iClass(x)} imsc">${R.iCell(x)}</td>`)(data.ims.ser.rain.get(w.date, h)) : ''}</tr>`
           : `<tr><th>${R.hh(h)}</th>${rows.map(r => `<td>${R.fmtT(r[tKey][i])}</td>`).join('')}<td><b>${R.fmtT(tMed[i])}</b></td></tr>`;
       }
-      if (hView === 'rain') body += `<tr class="tot"><th>סה״כ</th>${rows.map(r => `<td>${R.fmtMM(r.total)}</td>`).join('')}</tr>`;
+      if (hView === 'rain') body += `<tr class="tot"><th>סה״כ</th>${rows.map(r => `<td>${R.fmtMM(r.total)}</td>`).join('')}${data.ims ? `<td class="imsc">${R.fmtMM(R.sumVals(R.windowVals(data.ims.ser.rain, w.date, w.from, w.to), true).total)}</td>` : ''}</tr>`;
       const seg = `<div class="seg" role="group" aria-label="מה להציג">${Object.entries(HVIEWS).map(([k, t]) =>
         `<button type="button" data-hview="${k}" class="${k === hView ? 'on' : ''}" aria-pressed="${k === hView}">${t}</button>`).join('')}</div>`;
       if (hView !== 'rain' && hours > 1) tcharts.push({ wi, x: Array.from({ length: hours }, (_, i) => R.hh(w.from + i)),
@@ -235,6 +252,7 @@
         </div>
         <div class="mgrid">${cards}</div>
         ${starNote}
+        ${imsLine}
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}

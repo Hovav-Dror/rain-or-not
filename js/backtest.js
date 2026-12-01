@@ -56,9 +56,10 @@
     const manualRaw = R.$('#bt-manual').value.trim();
     out.innerHTML = R.loading('מושך את התחזיות שפורסמו לפני ' + R.fullDate(date) + '…');
     try {
-      const [prev, truthJ] = await Promise.all([
+      const [prev, truthJ, gauge] = await Promise.all([
         R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, date, MAX_LEAD, VARS), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, date, date, truthId, VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message }))
+        R.fetchJSON(R.api.archive(loc, date, date, R.truthModel(truthId), VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message })),
+        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
       // forecasts[model][lead] = {vals,total,tvals,avals}
       const fc = {};
@@ -78,6 +79,11 @@
       truth.total = R.sumVals(truth.vals, true).total;
       truth.src = R.TRUTH_SOURCES.find(t => t.id === truthId).he;
       truth.kind = 'obs';
+      if (truthId === 'ims_gauge') {
+        const gv = gauge ? R.windowVals(gauge.ser, date, from, to) : null, gt = gv ? R.sumVals(gv, true).total : null;
+        if (gt != null) truth = { vals: gv, total: gt, src: `מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ). מקור הנתונים: השירות המטאורולוגי`, kind: 'obs' };
+        else truth.src = `ERA5 משולב (${gauge ? 'בתחנת ' + gauge.st.he + ' אין נתונים מלאים לשעות האלה' : 'אין תחנה של השמ״מ עד 10 ק״מ, או שאין עדיין נתונים'})`;
+      }
       if (manualRaw !== '' && !isNaN(+manualRaw)) {
         truth = { vals: truth.vals.map(() => null), total: +manualRaw, src: 'הזנה ידנית', kind: 'manual' };
       } else if (truth.total == null) {

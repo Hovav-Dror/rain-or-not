@@ -136,6 +136,11 @@ select:focus,input:focus{outline:2px solid var(--acc);outline-offset:1px}
 .mcard .pill small{font-weight:500;opacity:.85}
 .ens,.ctx{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);font-size:14px}
 .ctx{color:var(--mute)}
+.imsrow{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);font-size:14px}
+.imsrow .imsname{font-weight:700}
+.htable .imsc{border-inline-start:2px solid var(--line2)}
+.imsrow .wetc{color:#7fb2ff}
+.imsrow .imsnote{flex-basis:100%}
 .ctx>span{white-space:nowrap}.ctx b{color:var(--ink)}
 .ensb b{font-size:16px}.ensb small{color:var(--mute)}
 .hourly{border-top:1px solid var(--line)}

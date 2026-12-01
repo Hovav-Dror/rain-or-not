@@ -34,11 +34,25 @@ Open `index.html` in a browser, or serve the folder (`python3 -m http.server`).
 
 Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (it also adds `?v=<commit>` to the JS/CSS links so browsers pick up new versions). Any static host works too.
 
+## IMS data (numbersguys.com only)
+`server/ims-collect.py` runs from cron on the server (installed by `tools/deploy.sh` into `~/weather-ims`) and writes to
+`/srv/static/weather-data/public`, which each release links as `ims/`:
+- `obs` (every 20 min): IMS rain gauges from the open 10-minute feed, kept as hourly totals per station since 1 Dec 2026.
+  The hindcast and stats tabs use the nearest gauge within 10 km as "actual" when the window is complete, else ERA5.
+- `fc` (every 3 h): the IMS hourly forecast per town (the feed behind ims.gov.il city pages), shown beside the models
+  but not ranked; every run is archived in `weather-data/archive/` so IMS can be scored later.
+
+Crontab lines: `*/20 * * * * cd $HOME/weather-ims && python3 ims-collect.py obs >> obs.log 2>&1` and
+`17 */3 * * * cd $HOME/weather-ims && python3 ims-collect.py fc >> fc.log 2>&1`.
+Historical gauge data needs an IMS API token (ask ims@ims.gov.il). GitHub Pages has no `ims/`, so it shows Open-Meteo only.
+Data: Israel Meteorological Service, credited on the site as their terms require.
+
 ## Credit
 Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 
 ## Caveats
-- "Actual" rain is ERA5 reanalysis (~9–25 km grid, ~5-day delay), not a rain gauge; local showers can be missed.
+- "Actual" rain is an IMS gauge when one is within 10 km with complete data (from 1 Dec 2026), otherwise ERA5 reanalysis
+  (~9–25 km grid, ~5-day delay); local showers can be missed.
   IFS analysis is sharper but may favour ECMWF.
 - "N days before" = the run available 24·N hours before each hour in the window.
 - Previous-runs data starts around early 2024; some models (ARPEGE) have shorter range.

@@ -24,7 +24,8 @@ window.R = window.R || {};
     { id: 'icon_seamless', he: 'גרמני', code: 'ICON EPS' }
   ];
   R.TRUTH_SOURCES = [
-    { id: 'era5_seamless', he: 'ERA5 משולב (ברירת מחדל)', note: 'ניתוח חוזר של ECMWF, רזולוציה ~9–25 ק״מ, זמין בעיכוב של כ-5 ימים' },
+    { id: 'ims_gauge', he: 'מד גשם של השמ״מ, ואם אין: ERA5', note: 'תחנת השירות המטאורולוגי הקרובה (עד 10 ק״מ). הנתונים נאספים מ-1.12.2026; לפני כן, או בלי תחנה קרובה: ERA5 משולב' },
+    { id: 'era5_seamless', he: 'ERA5 משולב', note: 'ניתוח חוזר של ECMWF, רזולוציה ~9–25 ק״מ, זמין בעיכוב של כ-5 ימים' },
     { id: 'era5', he: 'ERA5', note: 'ניתוח חוזר, רזולוציה ~25 ק״מ' },
     { id: 'era5_land', he: 'ERA5-Land', note: 'רזולוציה ~9 ק״מ' },
     { id: 'ecmwf_ifs', he: 'ECMWF IFS analysis', note: 'רזולוציה ~9 ק״מ, אך עלול להטות לטובת המודל האירופי' }
@@ -75,6 +76,8 @@ window.R = window.R || {};
   R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 1 ? 'טפטוף' : v < 5 ? 'גשם קל' : v < 15 ? 'גשם' : 'גשם חזק';
   /** Hourly table cell: the mm number with the intensity word under it, so the colour needs no legend. */
   R.iCell = v => `${R.fmtMM(v)}${v != null && v >= 0.05 ? `<small class="iw">${R.iLabel(v)}</small>` : ''}`;
+  /** Open-Meteo model to fetch for a truth source (the IMS gauge source falls back to ERA5). */
+  R.truthModel = id => id === 'ims_gauge' ? 'era5_seamless' : id;
   R.isWet = v => v != null && v >= R.settings.threshold;
 
   /* ---------- network ---------- */
@@ -117,6 +120,56 @@ window.R = window.R || {};
   };
   const q = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   const ll = loc => ({ latitude: loc.lat.toFixed(4), longitude: loc.lon.toFixed(4), timezone: R.TZ });
+  /* ---------- Israel Meteorological Service (collected on our server; see server/ims-collect.py) ---------- */
+  const IMS_BASE = 'ims/', GAUGE_KM = 10;
+  R.distKm = (a, b) => {
+    const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(x));
+  };
+  const nearest = (list, loc) => list.map(s => ({ s, km: R.distKm(loc, s) })).sort((a, b) => a.km - b.km)[0];
+  /** UTC "YYYY-MM-DDTHH" of the hour that ends at local hour h of date (Open-Meteo's convention for precipitation). */
+  const utcHourEnding = (date, h) => {
+    const [y, m, d] = date.split('-').map(Number);
+    for (const off of [2, 3]) {
+      const t = new Date(Date.UTC(y, m - 1, d, h - off - 1));
+      const end = new Date(t.getTime() + 36e5);
+      const p = new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(end);
+      const g = k => p.find(x => x.type === k).value;
+      if (`${g('year')}-${g('month')}-${g('day')}` === R.addDays(date, Math.floor(h / 24)) && +g('hour') === h % 24) return t.toISOString().slice(0, 13);
+    }
+    return null;
+  };
+  R.ims = {
+    /** Nearest IMS rain gauge within GAUGE_KM, with an hourly series in the site's convention, or null. */
+    async gauge(loc) {
+      try {
+        const st = await R.fetchJSON(IMS_BASE + 'stations.json', { ttl: 36e5 });
+        const n = nearest(st, loc);
+        if (!n || n.km > GAUGE_KM) return null;
+        const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
+        const t0 = Date.parse(j.start + ':00:00Z');
+        return { st: n.s, km: n.km, ser: { get: (date, h) => {
+          const k = utcHourEnding(date, h); if (!k) return null;
+          const v = j.rain[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
+          return v == null ? null : v;
+        } } };
+      } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
+    },
+    /** IMS forecast for the nearest IMS town within 15 km: {place, km, issued, ser: {rain, temp, chance}} or null. */
+    async forecast(loc) {
+      try {
+        const idx = await R.fetchJSON(IMS_BASE + 'fc/index.json', { ttl: 30 * 60e3 });
+        const n = nearest(idx.places, loc);
+        if (!n || n.km > 15) return null;
+        const j = await R.fetchJSON(IMS_BASE + 'fc/' + n.s.lid + '.json', { ttl: 30 * 60e3 });
+        const at = new Map(j.time.map((t, i) => [t, i]));
+        const mk = arr => ({ get: (date, h) => { const i = at.get(R.hourKey(h >= 24 ? R.addDays(date, 1) : date, h % 24)); return i == null ? null : arr[i]; } });
+        return { place: n.s, km: n.km, issued: j.issued, ser: { rain: mk(j.rain), temp: mk(j.temp), chance: mk(j.chance) } };
+      } catch (e) { return null; }
+    }
+  };
+
   R.api = {
     forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation,temperature_2m,apparent_temperature', models: model, forecast_days: 16 }),
     context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m', forecast_days: 16 }),

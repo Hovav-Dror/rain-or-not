@@ -68,11 +68,12 @@
     const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#st-truth').value;
     out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…${R.daysBetween(start, end) > 400 ? ' בטווח ארוך זה עשוי לקחת עד חצי דקה.' : ''}`);
     try {
-      const [prev, truthJ] = await Promise.all([
+      const [prev, truthJ, gauge] = await Promise.all([
         R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, end, MAX_LEAD), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, start, end, truthId), { ttl: 36e5 })
+        R.fetchJSON(R.api.archive(loc, start, end, R.truthModel(truthId)), { ttl: 36e5 }),
+        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
-      const args = { start, end, from, to, ms, prev, truthJ, truthId, winterOnly };
+      const args = { start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -86,11 +87,20 @@
 
   function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0 }; }
 
-  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly }) {
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge }) {
     const thr = R.settings.threshold;
     const days = R.dateRange(start, end).filter(d => !winterOnly || isWinter(d));
-    const tSer = R.series(truthJ, 'precipitation', truthId);
-    const T = days.map(d => R.sumVals(R.windowVals(tSer, d, from, to), true).total);
+    const tSer = R.series(truthJ, 'precipitation', R.truthModel(truthId));
+    // A day uses the IMS gauge when it has every hour of the window, otherwise ERA5 (never a mix within a day).
+    let gaugeDays = 0;
+    const T = days.map(d => {
+      const g = gauge ? R.sumVals(R.windowVals(gauge.ser, d, from, to), true).total : null;
+      if (g != null) { gaugeDays++; return g; }
+      return R.sumVals(R.windowVals(tSer, d, from, to), true).total;
+    });
+    const gaugeNote = truthId !== 'ims_gauge' ? '' : gauge
+      ? `״מה קרה בפועל״: ${gaugeDays} מתוך ${days.length} הימים לפי מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ, מקור: השירות המטאורולוגי), השאר לפי ERA5.`
+      : '״מה קרה בפועל״: לפי ERA5, כי אין תחנה של השמ״מ עד 10 ק״מ או שאין עדיין נתונים.';
     const F = {};
     ms.forEach(m => {
       F[m.id] = [];
@@ -147,7 +157,7 @@
       });
       byLead.push({ st, calib, calMs, pairs, cls, contested });
     }
-    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly };
+    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote };
   }
 
   function saveSkill() {
@@ -240,6 +250,7 @@
     const contList = B.contested.slice().reverse().slice(0, 15);
     out.innerHTML = `
       ${res.errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(res.errs.join(' · '))}</p>` : ''}
+      ${res.gaugeNote ? `<p class="muted small">${R.esc(res.gaugeNote)}</p>` : ''}
       <div class="finding card">
         <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span>${res.winterOnly ? ' · רק חודשי החורף (אוקטובר–אפריל)' : ''} · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
         <h3>${winner ? `כשהמודלים חלוקים, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${Math.round(winner.s.cont * 100)}% מהמקרים` : 'לא נמצאו מספיק ימי מחלוקת בתקופה הזו'}</h3>
