@@ -145,7 +145,7 @@ window.R = window.R || {};
     async gauge(loc) {
       try {
         const st = await R.fetchJSON(IMS_BASE + 'stations.json', { ttl: 36e5 });
-        const n = nearest(st, loc);
+        const n = nearest(st.filter(s => !s.irregular), loc);
         if (!n || n.km > GAUGE_KM) return null;
         const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
         const t0 = Date.parse(j.start + ':00:00Z');

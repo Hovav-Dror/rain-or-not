@@ -60,12 +60,15 @@ def hour_key(t):  # UTC datetime -> "YYYY-MM-DDTHH"
 def obs():
     root = ET.fromstring(get(OBS_URL))
     touched = {}  # station -> set of hour keys
+    irregular = set()
     raw = load(f'{DATA}/raw/obs-recent.json', {})
     for o in root.iter('Observation'):
         rain = (o.findtext('Rain') or '').strip()
         if rain == '': continue
         stn = o.findtext('stn_num').strip()
         end = dt.datetime.fromisoformat(o.findtext('time_obs').strip()).replace(tzinfo=IST).astimezone(dt.timezone.utc)
+        if end.minute % 10:  # a station reporting off the 10-minute grid: its values can't be tiled into hours safely
+            irregular.add(int(stn)); continue
         start = end - dt.timedelta(minutes=10)            # a 10-minute value belongs to the hour it started in
         hk, slot = hour_key(start), start.minute // 10    # slot 0..5
         raw.setdefault(stn, {}).setdefault(hk, {})[str(slot)] = float(rain)
@@ -76,6 +79,8 @@ def obs():
     save(f'{DATA}/raw/obs-recent.json', raw)
 
     stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+    for i in irregular:
+        if i in stations: stations[i]['irregular'] = True  # the site skips these as "actual" rain
     for stn, hours in touched.items():
         path = f'{DATA}/public/obs/{stn}.json'
         cur = load(path, None)
