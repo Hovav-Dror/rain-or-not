@@ -66,7 +66,7 @@ check_live() {
   cmp -s "$tmpd/index.html" "$SITE/index.html" || { rm -rf "$tmpd"; die "the live home page is not this build (cache, wrong symlink or nginx root?)"; }
   rm -rf "$tmpd"
   echo "home page: matches this build"
-  for f in js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html ims/stations.json ims/fc/index.json; do
+  for f in js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html ims/stations.json ims/fc/index.json ims/grid/ecmwf_ifs025.json; do
     curl -fsS --max-time 20 -o /dev/null "$URL$f" || die "missing on the live site: $f"
     echo "ok: $f  ($(header "$URL$f" content-type))"
   done

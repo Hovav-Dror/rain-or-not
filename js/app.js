@@ -1,7 +1,7 @@
 /* App shell: tabs, settings, shareable URL. */
 (function (R) {
   'use strict';
-  const TABS = ['forecast', 'backtest', 'stats', 'about'];
+  const TABS = ['forecast', 'map', 'backtest', 'stats', 'about'];
   R.currentTab = 'forecast';
 
   function readURL() {
@@ -42,6 +42,7 @@
     });
     R.$('#loc-card').hidden = tab === 'about';
     if (tab === 'forecast') R.forecast.show();
+    if (tab === 'map') R.map.show();
     R.syncURL();
   };
 
@@ -95,6 +96,7 @@
     R.forecast.init(u.windows);
     R.backtest.init(u.bt);
     R.stats.init();
+    R.map.init();
     R.$$('[data-tab]').forEach(b => b.addEventListener('click', () => R.go(b.dataset.tab)));
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
     R.go(u.tab || 'forecast');

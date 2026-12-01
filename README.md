@@ -42,8 +42,12 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 - `fc` (every 3 h): the IMS hourly forecast per town (the feed behind ims.gov.il city pages), shown beside the models
   but not ranked; every run is archived in `weather-data/archive/` so IMS can be scored later.
 
+- `grid-collect.py` (every 3 h): a 0.25° rain grid over Israel for each of the five models (one multi-point
+  Open-Meteo request per model, ~765 calls a run) into `public/grid/`, for the map tab.
+
 Crontab lines: `*/20 * * * * cd $HOME/weather-ims && python3 ims-collect.py obs >> obs.log 2>&1` and
-`17 */3 * * * cd $HOME/weather-ims && python3 ims-collect.py fc >> fc.log 2>&1`.
+`17 */3 * * * cd $HOME/weather-ims && python3 ims-collect.py fc >> fc.log 2>&1` and
+`40 */3 * * * cd $HOME/weather-ims && python3 grid-collect.py >> grid.log 2>&1`.
 Historical gauge data needs an IMS API token (ask ims@ims.gov.il). GitHub Pages has no `ims/`, so it shows Open-Meteo only.
 Data: Israel Meteorological Service, credited on the site as their terms require.
 

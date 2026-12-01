@@ -275,3 +275,16 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 }
 .htable tr.subd th{font-weight:500;font-size:13px;color:var(--mute)}
 .htable tr.actual th,.htable tr.actual td{border-top:2px solid var(--line2);font-weight:700}
+/* map tab */
+.map-ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:6px 0 12px}
+.map-time{display:flex;gap:8px;align-items:center}
+.map-time b{min-width:150px;text-align:center}
+#map-slider{flex:1 1 240px;accent-color:var(--acc)}
+.mapgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:640px;margin:0 auto}
+.mapp{margin:0;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:6px}
+.mapp figcaption{font-size:13px;text-align:center;margin-bottom:4px}
+.mapp figcaption small{color:var(--mute)}
+.mapp canvas{display:block;width:100%;border-radius:8px}
+.mapp.agree{border-color:#2d5bb8}
+.map-legend i{width:14px}
+@media (max-width:700px){.mapgrid{grid-template-columns:repeat(3,1fr);gap:6px}.mapp{padding:4px}.mapp figcaption{font-size:12px}}
