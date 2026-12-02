@@ -8,6 +8,10 @@
   let runId = 0;  // a newer check makes an older one that is still loading drop its result
   // Same-day rows: single past runs from N hours before the window starts (Open-Meteo keeps runs from about early 2026).
   const SUB_HOURS = [18, 12, 6];
+  /* ECMWF: the forecast tab uses the 9 km HRES (`fc`), whose past runs are kept from about October 2025;
+   * for dates since then the hindcast uses it too, so both tabs show the same model. */
+  const HRES_FROM = '2025-11-01';
+  const srcId = (m, date) => m.fc && date >= HRES_FROM ? m.fc : m.id;
   const GLOBAL_RUN = { gfs_seamless: 'gfs_global', icon_seamless: 'icon_global', gem_seamless: 'gem_global', meteofrance_seamless: 'meteofrance_arpege_world' };
   /** Table rows, oldest first: 7..1 days before, then 18/12/6 hours before the window, then the same-day run.
    *  For a window that has not ended, the same-day row is the latest forecast, and rows with no run yet are left out. */
@@ -73,20 +77,38 @@
     out.innerHTML = R.loading('מושך את התחזיות שפורסמו לפני ' + R.fullDate(date) + '…');
     R.$('#bt-date').max = R.addDays(R.todayStr(), 1);  // the page may have stayed open past midnight
     try {
-      const [prev, truthJ, gauge] = await Promise.all([
-        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, lastDay, MAX_LEAD, VARS), { ttl: 36e5 })])),
+      const [prev, live, truthJ, gauge] = await Promise.all([
+        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, srcId(m, date), date, lastDay, MAX_LEAD, VARS), { ttl: 36e5 })])),
+        // Window not over: the latest forecast comes from the live API, exactly as the forecast tab fetches it
+        // (same URL, so the same cached answer). The Previous Runs API can still hold an older run for hours
+        // that have not come yet (for ICON it repeated the day-before run).
+        pending ? R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id))])) : null,
         R.fetchJSON(R.api.archive(loc, date, lastDay, R.truthModel(truthId), VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message })),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
       // forecasts[model][lead] = {vals,total,tvals,avals}
-      const fc = {};
+      const fc = {}, stale = new Set();
       ms.forEach(m => {
         fc[m.id] = [];
         const j = prev[m.id] && !prev[m.id]._error ? prev[m.id] : null;
-        const at = (v, L) => R.windowVals(j ? R.series(j, L ? v + '_previous_day' + L : v, m.id) : null, date, from, to);
+        const id = srcId(m, date);
+        const at = (v, L) => R.windowVals(j ? R.series(j, L ? v + '_previous_day' + L : v, id) : null, date, from, to);
         for (let L = 0; L <= MAX_LEAD; L++) {
           const vals = at('precipitation', L);
           fc[m.id][L] = { vals, total: R.sumVals(vals, true).total, tvals: at('temperature_2m', L), avals: at('apparent_temperature', L) };
+        }
+        // A lead whose rain is identical, hour by hour, to the next older one is the archive repeating that older
+        // run (seen for ICON when Open-Meteo's Previous Runs fell two days behind). Two real runs never match like
+        // that over a rainy window, so hide the repeat rather than show the model as steady.
+        const x0 = a => a.map(() => null);
+        const same = (a, b) => a.length && a.every((v, i) => v != null && v === b[i]) && a.some(v => v >= 0.05);
+        const rep = fc[m.id].map((x, L) => L < MAX_LEAD && same(x.vals, fc[m.id][L + 1].vals));
+        rep.forEach((r, L) => { if (r) { fc[m.id][L] = { vals: x0(fc[m.id][L].vals), total: null, tvals: x0(fc[m.id][L].vals), avals: x0(fc[m.id][L].vals), stale: true }; stale.add(m.he); } });
+        const lj = live && live[m.id] && !live[m.id]._error ? live[m.id] : null;
+        if (lj) {
+          const lat = v => R.windowVals(R.series(lj, v, m.fc || m.id), date, from, to);
+          const vals = lat('precipitation');
+          if (vals.some(v => v != null)) fc[m.id][0] = { vals, total: R.sumVals(vals, true).total, tvals: lat('temperature_2m'), avals: lat('apparent_temperature') };
         }
       });
       const fcH = await subDay(loc, ms, date, from, to);
@@ -128,7 +150,7 @@
         }
       }
       const errs = ms.filter(m => prev[m.id] && prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
-      last = { date, from, to, ms, fc, fcH, truth, errs, pending };
+      last = { date, from, to, ms, fc, fcH, truth, errs, pending, stale: [...stale] };
       render();
     } catch (e) {
       if (me === runId) out.innerHTML = R.errorBox('שגיאה: ' + e.message);
@@ -143,6 +165,7 @@
     const vars = VARS;
     const jobs = [];
     ms.forEach(m => SUB_HOURS.forEach(H => jobs.push((async () => {
+      const id = GLOBAL_RUN[m.id] || srcId(m, date);
       const t = new Date(start.getTime() - H * 36e5);
       t.setUTCHours(Math.floor(t.getUTCHours() / 6) * 6, 0, 0, 0);
       for (let back = 0; back < 2; back++) {
@@ -150,8 +173,8 @@
         if (run > new Date()) continue;  // this run has not started yet
         const hours = Math.ceil((end - run) / 36e5) + 1;
         try {
-          const j = await R.fetchJSON(R.api.single(loc, GLOBAL_RUN[m.id] || m.id, run.toISOString().slice(0, 13) + ':00', hours, vars), { ttl: 864e5 });
-          const at = v => R.windowVals(R.series(j, v, GLOBAL_RUN[m.id] || m.id), date, from, to);
+          const j = await R.fetchJSON(R.api.single(loc, id, run.toISOString().slice(0, 13) + ':00', hours, vars), { ttl: 864e5 });
+          const at = v => R.windowVals(R.series(j, v, id), date, from, to);
           const vals = at('precipitation');
           (out[m.id] = out[m.id] || {})[H] = { vals, total: R.sumVals(vals, true).total, tvals: at('temperature_2m'), avals: at('apparent_temperature'),
             run: run.toISOString().slice(11, 13) + ':00 UTC, ' + R.ddmm(run.toISOString().slice(0, 10)) };
@@ -164,7 +187,7 @@
   }
 
   function render() {
-    const { date, from, to, ms, fc, truth, errs, pending } = last;
+    const { date, from, to, ms, fc, truth, errs, pending, stale } = last;
     const thr = R.settings.threshold;
     const out = R.$('#bt-out');
     const tw = truth.total == null ? null : truth.total >= thr;
@@ -174,6 +197,7 @@
     const summary = ms.map(m => {
       let lock = -1, noOlder = false;
       for (let L = 0; L <= MAX_LEAD; L++) {
+        if (fc[m.id][L].stale) continue;  // unknown run: neither right nor wrong
         const r = ok(fc[m.id][L].total);
         if (r === true) { lock = L; continue; }
         // Stopped because the model's range ends here (no older runs), not because it was wrong.
@@ -222,6 +246,7 @@
       </div>
       ${truth.total == null && !pending ? `<p class="note">אין נתוני אמת לתאריך הזה. הזינו ידנית כמה גשם ירד (שדה ״כמות בפועל״) כדי לסמן מי צדק.</p>` : ''}
       ${truth.kind === 'proxy' ? `<p class="note">שימו לב: ללא נתוני תצפית, התוצאה ״ביום עצמו״ כמעט תמיד תיראה נכונה. השוואת הימים שלפני עדיין משמעותית.</p>` : ''}
+      ${stale.length ? `<p class="note">ב${R.esc(stale.join(', '))}: חלק מהתחזיות הקודמות זהות שעה-שעה לריצה ישנה יותר, כלומר הארכיון של Open-Meteo עוד לא עודכן בריצות החדשות. הן מסומנות ב-– ולא נספרות.</p>` : ''}
       ${errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(errs.join(' · '))}</p>` : ''}
 
       ${tw == null ? '' : `<section class="card">
