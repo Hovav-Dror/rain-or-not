@@ -66,11 +66,12 @@
     if (start < DATA_START) { out.innerHTML = R.errorBox('הנתונים מתחילים ב-' + R.ddmm(DATA_START) + '.' + DATA_START.slice(0, 4)); return; }
     const winterOnly = WINTER_PERIODS.includes(R.$('#st-period').value);
     const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#st-truth').value;
+    const lastDay = to >= 24 ? R.addDays(end, 1) : end;  // rain of 23:00-24:00 is stamped 00:00 the next day
     out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…${R.daysBetween(start, end) > 400 ? ' בטווח ארוך זה עשוי לקחת עד חצי דקה.' : ''}`);
     try {
       const [prev, truthJ, gauge] = await Promise.all([
-        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, end, MAX_LEAD), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, start, end, R.truthModel(truthId)), { ttl: 36e5 }),
+        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 })])),
+        R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 }),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
       const args = { start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge };

@@ -67,3 +67,4 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 
 ## Tests
 `node test/run.js <outdir>` drives the app in headless Chromium against mocked Open-Meteo responses (`test/mock.js`) and saves screenshots.
+`node test/hours.test.js` checks the hour conventions without a browser: rain is the total of the hour ending at its time stamp (Open-Meteo, IMS gauges), temperature is read at its time stamp.

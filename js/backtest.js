@@ -63,12 +63,13 @@
     if (date >= R.todayStr()) { out.innerHTML = R.errorBox('אפשר לבדוק רק תאריכים שכבר עברו'); return; }
     R.syncURL();
     const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#bt-truth').value;
+    const lastDay = to >= 24 ? R.addDays(date, 1) : date;  // rain of 23:00-24:00 is stamped 00:00 the next day
     const manualRaw = R.$('#bt-manual').value.trim();
     out.innerHTML = R.loading('מושך את התחזיות שפורסמו לפני ' + R.fullDate(date) + '…');
     try {
       const [prev, truthJ, gauge] = await Promise.all([
-        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, date, MAX_LEAD, VARS), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, date, date, R.truthModel(truthId), VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message })),
+        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, date, lastDay, MAX_LEAD, VARS), { ttl: 36e5 })])),
+        R.fetchJSON(R.api.archive(loc, date, lastDay, R.truthModel(truthId), VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message })),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
       // forecasts[model][lead] = {vals,total,tvals,avals}

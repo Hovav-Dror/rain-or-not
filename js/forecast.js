@@ -255,7 +255,7 @@
       let gaugeLine = '';
       if (showG) {
         const gt = R.sumVals(gv), gpeak = Math.max(...gv.filter(x => x != null));
-        const lastH = w.from + gv.map(x => x != null).lastIndexOf(true);
+        const lastH = w.from + gv.map(x => x != null).lastIndexOf(true) + 1;  // end of the last measured hour
         gaugeLine = `<div class="imsrow"><span class="imsname">נמדד בפועל</span><span class="muted small">מד הגשם ב${R.esc(G.st.he)} (${Math.round(G.km)} ק״מ)</span>` +
           `<span><b class="${gt.total >= thr ? 'wetc' : ''}">${R.fmtMM(gt.total)}</b> מ״מ${gt.partial ? ` עד ${R.hh(lastH)}` : ''}</span>` +
           (gpeak >= 0.05 ? `<span class="pill ${R.iClass(gpeak)}" title="השעה הגשומה ביותר: ${R.fmtMM(gpeak)} מ״מ"><small>שיא: </small>${R.iLabel(gpeak)}</span>` : '') +

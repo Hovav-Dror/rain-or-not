@@ -155,12 +155,13 @@ window.R = window.R || {};
         if (!n || n.km > GAUGE_KM) return null;
         const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
         const t0 = Date.parse(j.start + ':00:00Z');
-        const mk = arr => ({ get: (date, h) => {
-          const k = arr && utcHourEnding(date, h); if (!k) return null;
+        // Rain is the hour's total, so the hour h..h+1 is the one ending at h+1; temperature is read at h.
+        const mk = (arr, end = 0) => ({ get: (date, h) => {
+          const k = arr && utcHourEnding(date, h + end); if (!k) return null;
           const v = arr[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
           return v == null ? null : v;
         } });
-        return { st: n.s, km: n.km, ser: mk(j.rain), tser: mk(j.temp), fser: mk(j.feel) };
+        return { st: n.s, km: n.km, ser: mk(j.rain, 1), tser: mk(j.temp), fser: mk(j.feel) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
     },
     /** IMS warnings for the warning region of the nearest IMS town within 15 km: [{color, type, he, from, to}]
@@ -203,7 +204,11 @@ window.R = window.R || {};
   };
 
   /* ---------- response parsing ---------- */
-  /** Returns a lookup {get(date,h), keys} for one hourly variable. Handles both plain and model-suffixed keys. */
+  /** Returns a lookup {get(date,h)} for one hourly variable. Handles both plain and model-suffixed keys.
+   *  get(date, h) is always about the hour h..h+1. Open-Meteo stamps precipitation (amounts, ensemble
+   *  members, previous runs, probability) at the end of the hour it covers, so for those it reads the
+   *  key h+1; instant values such as temperature are read at h. */
+  R.HOUR_ENDING = v => /^precipitation/.test(v);
   R.series = function (json, v, model) {
     if (!json || !json.hourly) return null;
     const H = json.hourly;
@@ -211,8 +216,10 @@ window.R = window.R || {};
     if (!arr) return null;
     if (!json._idx) { json._idx = new Map(); H.time.forEach((t, i) => json._idx.set(t, i)); }
     const idx = json._idx;
+    const end = R.HOUR_ENDING(v) ? 1 : 0;
     return {
       get: (date, h) => {
+        h += end;
         const d = h >= 24 ? R.addDays(date, Math.floor(h / 24)) : date;
         const i = idx.get(R.hourKey(d, h % 24));
         return i == null || arr[i] == null ? null : +arr[i];
