@@ -251,6 +251,8 @@ def backfill(start='2025-09-01', end=None, replace=False):
     with locked():
         stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
     if os.environ.get('IMS_LIMIT'): stations = dict(list(stations.items())[:int(os.environ['IMS_LIMIT'])])
+    if os.environ.get('IMS_STATIONS'):  # e.g. IMS_STATIONS=123,224 to rerun stations that failed
+        stations = {k: v for k, v in stations.items() if str(k) in os.environ['IMS_STATIONS'].split(',')}
     done = failed = 0
     for sid in sorted(stations):
         a = api.get(sid)
