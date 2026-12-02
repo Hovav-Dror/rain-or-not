@@ -163,6 +163,17 @@ window.R = window.R || {};
         return { st: n.s, km: n.km, ser: mk(j.rain), tser: mk(j.temp), fser: mk(j.feel) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
     },
+    /** IMS warnings for the warning region of the nearest IMS town within 15 km: [{color, type, he, from, to}]
+     *  with local "YYYY-MM-DD HH:MM" times, or null when there is no IMS data on this host. */
+    async warnings(loc) {
+      try {
+        const [idx, wj] = await Promise.all([R.fetchJSON(IMS_BASE + 'fc/index.json', { ttl: 30 * 60e3 }),
+          R.fetchJSON(IMS_BASE + 'warn.json', { ttl: 10 * 60e3 })]);
+        const n = nearest(idx.places, loc);
+        const rid = n && n.km <= 15 ? wj.rid[n.s.lid] : null;
+        return rid == null ? [] : wj.warnings.filter(w => w.regions.includes(rid));
+      } catch (e) { return null; }
+    },
     /** IMS forecast for the nearest IMS town within 15 km: {place, km, issued, ser: {rain, temp, chance}} or null. */
     async forecast(loc) {
       try {

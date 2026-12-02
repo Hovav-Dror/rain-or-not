@@ -42,6 +42,9 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 - `fc` (every 3 h): the IMS hourly forecast per town (the feed behind ims.gov.il city pages), shown beside the models
   but not ranked; every run is archived in `weather-data/archive/` so IMS can be scored later.
 
+- `warn` (with every `obs` run): IMS warnings still in force, and each IMS town's warning region, into `public/warn.json`.
+  The forecast tab shows the warnings for the region of the nearest IMS town (within 15 km) that overlap each window.
+
 - `grid-collect.py` (every 3 h): a 0.25° rain grid over Israel for each of the five models (one multi-point
   Open-Meteo request per model, ~765 calls a run) into `public/grid/`, for the map tab.
 

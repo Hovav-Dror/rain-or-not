@@ -18,6 +18,7 @@ Writes into DATA (default /srv/static/weather-data):
 public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it into each release).
 Data: Israel Meteorological Service. Python 3 standard library only.
 """
+from zoneinfo import ZoneInfo
 import datetime as dt, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 DATA = os.environ.get('IMS_DATA', '/srv/static/weather-data')
@@ -26,6 +27,7 @@ UA = {'User-Agent': 'Mozilla/5.0 (compatible; weather-compare/1.0)'}
 OBS_URL = 'https://ims.gov.il/sites/default/files/ims_data/xml_files/imslasthour.xml'
 PLACES_URL = 'https://ims.gov.il/he/city_portal/1'
 FC_URL = 'https://ims.gov.il/he/forecast_data/{}'
+WARN_URL = 'https://ims.gov.il/he/warnings'
 IST = dt.timezone(dt.timedelta(hours=2))  # the 10-minute feed is always in Israel standard (winter) time
 
 
@@ -117,6 +119,35 @@ def obs():
         if s is not None and 'from' not in s: s['from'] = cur['start']
     save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))
     print(f'obs: {len(touched)} stations updated')
+    try: warn()  # runs with obs (every 20 minutes), so no extra cron line is needed
+    except Exception as e: print('warn failed:', e, file=sys.stderr)
+
+
+def warn():
+    """IMS warnings in force now or later, for the public (not aviation-only types), plus each IMS town's
+    warning region, so the site can show the warnings for the region of the nearest town."""
+    cp = json.loads(get(PLACES_URL))['data']
+    public = {k for k, v in cp['warnings_metadata']['ims_warning_type'].items() if v.get('for_app') == '1'}
+    names = {k: v['name'] for k, v in cp['warnings_metadata']['ims_warning_type'].items()}
+    full = json.loads(get(WARN_URL))['data']['full_warnings_data']
+    now = dt.datetime.now(ZoneInfo('Asia/Jerusalem')).strftime('%Y-%m-%d %H:%M:%S')  # the feed's times are local
+    seen = {}
+    for regs in full.values():
+        for ws in regs.values():
+            for w in ws.values():
+                if w['warning_type_id'] not in public or w['wid'] in seen: continue
+                if w['valid_to'] < now: continue
+                text = ' '.join((w.get('full_he') or w.get('text') or '').split())
+                color = 'red' if 'אדומ' in text else 'orange' if 'כתומ' in text else 'yellow'
+                seen[w['wid']] = {'id': int(w['wid']), 'color': color, 'type': names.get(w['warning_type_id'], ''),
+                                  'he': text, 'from': w['valid_from'][:16], 'to': w['valid_to'][:16],
+                                  'regions': [int(r) for r in w.get('regions') or []]}
+    rid = {p['lid']: int(p['rid']) for p in cp['locations'].values() if p.get('rid')}
+    order = {'red': 0, 'orange': 1, 'yellow': 2}
+    ws = sorted(seen.values(), key=lambda w: (order[w['color']], w['from']))
+    save(f'{DATA}/public/warn.json', {'updated': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
+                                      'warnings': ws, 'rid': rid})
+    print(f'warn: {len(ws)} warnings')
 
 
 def fc():

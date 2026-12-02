@@ -102,15 +102,16 @@
     out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
     const opt = { force: !!force };
     const p = (async () => {
-      const [models, ens, ctx, ims, gauge] = await Promise.all([
+      const [models, ens, ctx, ims, gauge, warns] = await Promise.all([
         R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id), opt)])),
         R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
         R.fetchJSON(R.api.context(loc), opt).catch(() => null),
         R.ims.forecast(loc),
-        R.ims.gauge(loc)
+        R.ims.gauge(loc),
+        R.ims.warnings(loc)
       ]);
       if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
-      data = { models, ens, ctx, ims, gauge, at: R.nowTime() };
+      data = { models, ens, ctx, ims, gauge, warns, at: R.nowTime() };
       loadedFor = key;
       renderResults();
     })();
@@ -124,13 +125,29 @@
     const re = new RegExp('^precipitation(_member\\d+)?(_' + model + ')?$');
     const keys = Object.keys(json.hourly).filter(k => re.test(k));
     let yes = 0, n = 0;
+    const totals = [];
     keys.forEach(k => {
       const ser = R.series(json, k, '__none__');
       const s = R.sumVals(R.windowVals(ser, w.date, w.from, w.to), true);
       if (s.total == null) return;
-      n++; if (s.total >= R.settings.threshold) yes++;
+      n++; totals.push(s.total); if (s.total >= R.settings.threshold) yes++;
     });
-    return n >= 5 ? { p: yes / n, n } : null;
+    return n >= 5 ? { p: yes / n, n, totals } : null;
+  }
+
+  /** Spread of the window total over all ensemble members pooled: a single model run can't show how much
+   *  more rain is plausible, and on a day of heavy showers the wet end is what matters. */
+  function ensRange(ens) {
+    const t = ens.flatMap(x => x.r.totals).sort((a, b) => a - b);
+    if (t.length < 20) return '';
+    const q = f => t[Math.min(t.length - 1, Math.floor(f * t.length))];
+    const lo = q(0.1), mid = q(0.5), hi = q(0.9), max = t[t.length - 1];
+    if (hi < 0.05) return '';
+    return `<div class="ens ensrange"><span class="muted">כמה גשם, לפי ${t.length} ריצות אנסמבל:</span>` +
+      `<span>בדרך כלל <b dir="ltr">${R.fmtMM(lo)}–${R.fmtMM(hi)}</b> מ״מ</span>` +
+      `<span>חציון <b>${R.fmtMM(mid)}</b></span>` +
+      `<span>בתרחיש הגשום ביותר <b class="wetc">${R.fmtMM(max)}</b></span>` +
+      `<span class="muted small imsnote">״בדרך כלל״: 80% מהריצות. כל ריצה מתחילה ממצב התחלתי מעט שונה, והפיזור מראה כמה הכמות לא ודאית.</span></div>`;
   }
 
   function verdict(wet, avail) {
@@ -219,6 +236,18 @@
             (tv.length ? `<span>טמפ׳ <b dir="ltr">${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b></span>` : '')) +
           `<span class="muted small imsnote">לא נכלל בספירה ובדירוג (אין עדיין ארכיון של התחזיות שלו). מקור: השירות המטאורולוגי</span></div>`;
       }
+      // IMS warnings for this place whose validity overlaps the window. A red flood warning says more than
+      // five grid models that smooth showers out, so it goes above the model cards.
+      const wFrom = `${w.date} ${String(w.from).padStart(2, '0')}:00`;
+      const wTo = w.to >= 24 ? `${R.addDays(w.date, 1)} ${String(w.to - 24).padStart(2, '0')}:00` : `${w.date} ${String(w.to).padStart(2, '0')}:00`;
+      const wl = (data.warns || []).filter(x => x.from < wTo && x.to > wFrom);
+      const when = x => { const f = x.from.slice(0, 10), t = x.to.slice(0, 10);
+        return `<span dir="ltr" class="nw">${R.ddmm(f)} ${x.from.slice(11, 13)}:00–${t === f ? '' : R.ddmm(t) + ' '}${x.to.slice(11, 13)}:00</span>`; };
+      const COLOR_HE = { red: 'אדומה', orange: 'כתומה', yellow: 'צהובה' };
+      const warnBox = wl.length ? `<div class="warns">${wl.map(x => `<details class="warn w-${x.color}"><summary>` +
+          `<b>⚠ אזהרה ${COLOR_HE[x.color]}: ${R.esc(x.type)}</b>${(m => m ? ` · צפויים <b dir="ltr">${m[1]}–${m[2]}</b> מ״מ` : '')(x.he.match(/כמות הגשם הצפויה\s*(\d+)\s*עד\s*(\d+)/))} <span class="small">${when(x)}</span></summary>` +
+          `<p class="small">${R.esc(x.he)}</p></details>`).join('')}` +
+        `<p class="muted small">מקור: השירות המטאורולוגי, לפי אזור האזהרה של היישוב הקרוב. לחיצה פותחת את הנוסח המלא.</p></div>` : '';
       // What the nearest IMS gauge measured in the hours of the window that have passed, so a forecast that
       // underestimates the rain shows up at once. Only when at least one hour of the window has data.
       const G = data.gauge, gv = G ? R.windowVals(G.ser, w.date, w.from, w.to) : [];
@@ -292,9 +321,11 @@
           <div class="dots">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</div>
           <span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם (≥${thr} מ״מ)${calib}</span>
         </div>
+        ${warnBox}
         <div class="mgrid">${cards}</div>
         ${starNote}
         ${imsLine}${gaugeLine}
+        ${ensRange(ens)}
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
