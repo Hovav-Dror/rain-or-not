@@ -103,7 +103,7 @@
     const opt = { force: !!force };
     const p = (async () => {
       const [models, ens, ctx, ims, gauge] = await Promise.all([
-        R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.id), opt)])),
+        R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id), opt)])),
         R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
         R.fetchJSON(R.api.context(loc), opt).catch(() => null),
         R.ims.forecast(loc),

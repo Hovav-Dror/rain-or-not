@@ -5,9 +5,13 @@ window.R = window.R || {};
 
   R.TZ = 'Asia/Jerusalem';
 
-  /* Deterministic models. `prev` = available in the Previous Runs API (used for hindcasts). */
+  /* Deterministic models. `prev` = available in the Previous Runs API (used for hindcasts).
+   * `fc` = the Open-Meteo model the forecast tab fetches instead of `id`. ECMWF's 0.25° open data is
+   * 3-hourly, which Open-Meteo splits evenly over three hours; the 9 km HRES is hourly for the first
+   * ~90 hours. Hindcast and stats keep `id`, whose Previous Runs archive goes back to 2024
+   * (the 9 km one only to about October 2025). */
   R.CORE_MODELS = [
-    { id: 'ecmwf_ifs025', he: 'אירופי', code: 'ECMWF', color: '#60a5fa' },
+    { id: 'ecmwf_ifs025', fc: 'ecmwf_ifs', he: 'אירופי', code: 'ECMWF', color: '#60a5fa' },
     { id: 'gfs_seamless', he: 'אמריקאי', code: 'GFS', color: '#f87171' },
     { id: 'icon_seamless', he: 'גרמני', code: 'ICON', color: '#fbbf24' },
     { id: 'gem_seamless', he: 'קנדי', code: 'GEM', color: '#34d399' },
