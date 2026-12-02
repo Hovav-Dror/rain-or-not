@@ -80,6 +80,22 @@ window.R = window.R || {};
   R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 0.3 ? 'טפטוף' : v < 1.5 ? 'גשם קל' : v < 5 ? 'גשם' : 'גשם חזק';
   /** Hourly table cell: the mm number with the intensity word under it, so the colour needs no legend. */
   R.iCell = v => `${R.fmtMM(v)}${v != null && v >= 0.05 ? `<small class="iw">${R.iLabel(v)}</small>` : ''}`;
+  /** How the rain spreads over a window: n hours with rain (any amount shown as more than 0) out of `of` hours
+   *  with data, and the average over those rainy hours only. An average over all hours would hide that 10 mm in
+   *  one hour is a downpour while 10 mm over ten hours is a steady light rain. */
+  R.rainHours = vals => {
+    const v = vals.filter(x => x != null), wet = v.filter(x => x >= 0.05);
+    return { n: wet.length, of: v.length, avg: wet.length ? wet.reduce((s, x) => s + x, 0) / wet.length : null };
+  };
+  /** Spread text, e.g. "ב-3 מתוך 10 שעות · 2.4 מ״מ לשעה" (compact for the narrow model cards: "3/10 שעות<br>2.4 לשעה"),
+   *  or '' for one hour or no rain. */
+  R.spreadText = (vals, compact) => {
+    const s = R.rainHours(vals);
+    if (vals.length < 2 || !s.n) return '';
+    return compact
+      ? (s.n === s.of ? 'בכל השעות' : `${s.n}/${s.of} שעות`) + `<br>${R.fmtMM(s.avg)} לשעה`
+      : (s.n === s.of ? 'בכל השעות' : `ב-${s.n} מתוך ${s.of} שעות`) + ` · ${R.fmtMM(s.avg)} מ״מ לשעה`;
+  };
   /** Open-Meteo model to fetch for a truth source (the IMS gauge source falls back to ERA5). */
   R.truthModel = id => id === 'ims_gauge' ? 'era5_seamless' : id;
   R.isWet = v => v != null && v >= R.settings.threshold;

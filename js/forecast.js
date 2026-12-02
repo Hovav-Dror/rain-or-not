@@ -233,6 +233,7 @@
         imsLine = `<div class="imsrow"><span class="imsname">השירות המטאורולוגי</span><span class="muted small">תחזית ל${where}</span>` + (it.total == null
           ? `<span class="muted">${it.n ? 'רק חלק מהשעות בטווח התחזית שלו' : 'מחוץ לטווח התחזית שלו (עד כשבוע, מהשעה הקרובה)'}</span>`
           : `<span><b class="${it.total >= thr ? 'wetc' : ''}">${R.fmtMM(it.total)}</b> מ״מ</span>` +
+            (t => t ? `<span>${t}</span>` : '')(R.spreadText(iv)) +
             (peak >= 0.05 ? `<span class="pill ${R.iClass(peak)}"><small>שיא: </small>${R.iLabel(peak)}</span>` : '') +
             (cv.length ? `<span>הסתברות גשם עד <b>${Math.round(Math.max(...cv))}%</b></span>` : '') +
             (tv.length ? `<span>טמפ׳ <b dir="ltr">${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b></span>` : '')) +
@@ -260,6 +261,7 @@
         const lastH = w.from + gv.map(x => x != null).lastIndexOf(true) + 1;  // end of the last measured hour
         gaugeLine = `<div class="imsrow"><span class="imsname">נמדד בפועל</span><span class="muted small">מד הגשם ב${R.esc(G.st.he)} (${Math.round(G.km)} ק״מ)</span>` +
           `<span><b class="${gt.total >= thr ? 'wetc' : ''}">${R.fmtMM(gt.total)}</b> מ״מ${gt.partial ? ` עד ${R.hh(lastH)}` : ''}</span>` +
+          (t => t ? `<span>${t}</span>` : '')(R.spreadText(gv.slice(0, lastH - w.from))) +
           (gpeak >= 0.05 ? `<span class="pill ${R.iClass(gpeak)}" title="השעה הגשומה ביותר: ${R.fmtMM(gpeak)} מ״מ"><small>שיא: </small>${R.iLabel(gpeak)}</span>` : '') +
           `<span class="muted small imsnote">סכום לשעה מלאה, מתעדכן כל 20 דקות. מקור: השירות המטאורולוגי</span></div>`;
       }
@@ -282,6 +284,7 @@
           <div class="mname">${best.includes(r.m.id) ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
           <div class="mcode">${R.esc(r.m.code)}</div>
           <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
+          ${r.total == null ? '' : (t => t ? `<div class="mspread" title="בכמה מהשעות יורד גשם, וכמה מ״מ בממוצע בשעה שיורד בה">${t}</div>` : '')(R.spreadText(r.vals, true))}
           ${(() => {
             // The pill describes intensity: the rainiest single hour in the window, not the total above it.
             if (r.err) return '<div class="pill na">שגיאה</div>';
@@ -316,7 +319,7 @@
       <article class="card wcard" data-wi="${wi}">
         <header class="wc-head">
           <div><h3>${R.esc(R.dayLabel(w.date))} · ${R.range(w.from, w.to)}</h3>
-          <p class="muted">${hours} שעות · סה״כ גשם לחלון במ״מ</p></div>
+          <p class="muted">${hours} שעות · סה״כ גשם לחלון במ״מ${hours > 1 ? ', בכמה מהשעות יורד, וכמה בממוצע בשעה שיורד בה' : ''}</p></div>
           <div class="verdict ${v.cls}">${v.t}</div>
         </header>
         <div class="agree">
