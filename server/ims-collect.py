@@ -210,7 +210,7 @@ def import_dir(src, replace=False):
             hours, fix = series_hours(new), set()
             if replace:
                 t0 = dt.datetime.strptime(new['start'], '%Y-%m-%dT%H')
-                fix = {hk for i in range(len(new.get('rain') or [])) if near_dst(hk := hour_key(t0 + dt.timedelta(hours=i)))}
+                fix = {hk for i in range(-3, len(new.get('rain') or [])) if near_dst(hk := hour_key(t0 + dt.timedelta(hours=i)))}
                 hours = {hk: {**EMPTY, **hours.get(hk, {})} if hk in fix else v for hk, v in {**dict.fromkeys(fix), **hours}.items()}
             cur = merge(f'{DATA}/public/obs/{f}', hours, fill_only=True, replace=fix)
             if cur and sid in stations: stations[sid]['from'] = cur['start']
