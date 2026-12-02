@@ -35,9 +35,10 @@ test('temperature stays at the hour it was read', () => {
   assert.strictEqual(temp.get('2026-12-01', 9), 10 + at('2026-12-01T09:00'));
   assert.deepStrictEqual([...R.windowVals(temp, '2026-12-01', 8, 10)], [10 + at('2026-12-01T08:00'), 10 + at('2026-12-01T09:00')]);
 });
-test('ensemble members and previous runs follow the rain convention', () => {
+test('ensemble members, previous runs, probability and gusts follow the rain convention', () => {
   assert.ok(R.HOUR_ENDING('precipitation_member07') && R.HOUR_ENDING('precipitation_previous_day3'));
   assert.ok(!R.HOUR_ENDING('temperature_2m') && !R.HOUR_ENDING('apparent_temperature'));
+  assert.ok(R.HOUR_ENDING('wind_gusts_10m') && R.HOUR_ENDING('precipitation_probability'));
 });
 
 // IMS gauge: obs/<id>.json is indexed by the UTC hour each value started in (server/ims-collect.py);

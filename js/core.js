@@ -206,9 +206,9 @@ window.R = window.R || {};
   /* ---------- response parsing ---------- */
   /** Returns a lookup {get(date,h)} for one hourly variable. Handles both plain and model-suffixed keys.
    *  get(date, h) is always about the hour h..h+1. Open-Meteo stamps precipitation (amounts, ensemble
-   *  members, previous runs, probability) at the end of the hour it covers, so for those it reads the
-   *  key h+1; instant values such as temperature are read at h. */
-  R.HOUR_ENDING = v => /^precipitation/.test(v);
+   *  members, previous runs, probability) and wind gusts (the hour's maximum) at the end of the hour they
+   *  cover, so for those it reads the key h+1; instant values such as temperature are read at h. */
+  R.HOUR_ENDING = v => /^(precipitation|wind_gusts)/.test(v);
   R.series = function (json, v, model) {
     if (!json || !json.hourly) return null;
     const H = json.hourly;
