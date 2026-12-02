@@ -2,7 +2,7 @@
 VOICE everyday decision tool, calm and precise
 IDEA a night-sky weather desk: dark navy panels, rain colours do the talking
 PICTURE the model grid / hourly heat table, and in stats the lead-time curve
-COLOUR navy ground, light ink, rain scale cyan→blue→purple→pink, green/red for right/wrong
+COLOUR navy ground, light ink, rain scale cyan→blue→amber→pink (blue vs amber so light rain and rain differ for colour-weak eyes), green/red for right/wrong
 TYPE Heebo throughout
 LAYOUT single 760px column of panels; tables scroll sideways inside their cards on phones
 */
@@ -10,7 +10,7 @@ LAYOUT single 760px column of panels; tables scroll sideways inside their cards 
   color-scheme:dark;
   --bg:#0b1220;--bg2:#0f1a2e;--panel:#111c30;--panel2:#16233b;--line:#22304a;--line2:#2b3a57;
   --ink:#e6edf7;--mute:#93a3bd;--acc:#3b82f6;
-  --i0:#2a3448;--i1:#22d3ee;--i2:#3b82f6;--i3:#a855f7;--i4:#ec4899;
+  --i0:#2a3448;--i1:#22d3ee;--i2:#3b82f6;--i3:#fbbf24;--i4:#ec4899;
   --good:#15803d;--bad:#b91c1c;--warn:#f59e0b;
 }
 *{box-sizing:border-box;min-width:0}
@@ -163,7 +163,7 @@ select:focus,input:focus{outline:2px solid var(--acc);outline-offset:1px}
 .i0{background:var(--i0);color:var(--mute)}
 .i1{background:var(--i1);color:#06222a}
 .i2{background:var(--i2);color:#fff}
-.i3{background:var(--i3);color:#fff}
+.i3{background:var(--i3);color:#2a1a00}
 .i4{background:var(--i4);color:#fff}
 .na{background:#1a2234;color:var(--mute)}
 .scale{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 18px;font-size:14px}
