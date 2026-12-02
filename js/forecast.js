@@ -32,6 +32,8 @@
     });
     R.$('#fc-refresh').addEventListener('click', () => load(true));
     R.$('#fc-out').addEventListener('click', e => {
+      const o = e.target.closest('[data-btopen]');
+      if (o) { const w = windows[+o.dataset.btopen]; if (w) R.backtest.open(w.date, w.from, w.to); return; }
       const b = e.target.closest('[data-hview]'); if (!b) return;
       hView = b.dataset.hview; renderResults();
     });
@@ -329,6 +331,7 @@
         ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
           `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
+        ${w.date <= R.addDays(R.todayStr(), 1) ? `<div class="ctx"><button type="button" class="btn ghost sm" data-btopen="${wi}">מה חזו לחלון הזה לפני כן? ←</button></div>` : ''}
         <details class="hourly"${isOpen(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
           <div class="hview">${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
           ${hView !== 'rain' && hours > 1 ? `<div class="hview">${R.legend(ms.map(m => ({ name: m.code, color: m.color })))}</div><div class="chartbox tchart" data-wi="${wi}" style="margin:0 12px 6px"></div>` : ''}
