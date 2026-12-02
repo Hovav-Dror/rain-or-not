@@ -287,4 +287,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .mapp canvas{display:block;width:100%;border-radius:8px}
 .mapp.agree{border-color:#2d5bb8}
 .map-legend i{width:14px}
+.map-views{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.mapone{display:flex;justify-content:center}
+.mapone .mapp canvas{margin:0 auto}
 @media (max-width:700px){.mapgrid{grid-template-columns:repeat(3,1fr);gap:6px}.mapp{padding:4px}.mapp figcaption{font-size:12px}}

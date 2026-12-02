@@ -12,7 +12,10 @@
   const SCALE = [[0.2, 'rgba(103,232,249,.55)'], [1, '#22d3ee'], [3, '#3b82f6'], [6, '#1d4ed8'], [10, '#7c3aed'], [20, '#c026d3'], [40, '#e11d48']];
   const AGREE = ['rgba(0,0,0,0)', 'rgba(148,163,184,.35)', 'rgba(96,165,250,.45)', 'rgba(59,130,246,.65)', 'rgba(37,99,235,.85)', '#1e40af'];
   const AGREE_MM = 1;
-  let data = null, loading = null, period = 6, start = null;  // start: hours from T0 of the shown block's start
+  let data = null, loading = null, period = 6, start = null;
+  // One map or all of them. Phones default to one map (the median of the models), wider screens to all.
+  const VIEW_KEY = 'rn:mapView';
+  let view = (() => { try { return localStorage.getItem(VIEW_KEY); } catch (e) { return null; } })() || (window.innerWidth < 700 ? 'median' : 'all');  // start: hours from T0 of the shown block's start
 
   // Coast, lakes and a few towns for orientation (lat, lon). Hand-drawn at about 1 km, ample for a 25 km grid.
   const COAST = [[33.625, 35.41], [33.56, 35.37], [33.4, 35.26], [33.27, 35.19], [33.12, 35.14], [33.09, 35.105], [33.01, 35.09], [32.93, 35.07],
@@ -27,7 +30,8 @@
 
   M.init = function () {
     R.$('#tab-map').addEventListener('click', e => {
-      const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]');
+      const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]'), v = e.target.closest('[data-view]');
+      if (v) { view = v.dataset.view; try { localStorage.setItem(VIEW_KEY, view); } catch (err) { /* not remembered */ } render(); }
       if (p) { period = +p.dataset.period; start = clamp(snap(start)); render(); }
       if (s) { start = clamp(start + 6 * +s.dataset.step); render(); }
     });
@@ -92,19 +96,27 @@
         </div>
         <input type="range" id="map-slider" min="${clamp(-1e9)}" max="${clamp(1e9)}" step="6" value="${start}" aria-label="זמן">
       </div>
-      <div class="mapgrid">${data.models.map((x, k) => `
-        <figure class="mapp"><figcaption><b>${R.esc(x.m.he)}</b> <small>${R.esc(x.m.code)}</small></figcaption><canvas data-k="${k}"></canvas></figure>`).join('')}
-        <figure class="mapp agree"><figcaption><b>כמה מסכימים</b> <small>≥${AGREE_MM} מ״מ</small></figcaption><canvas data-k="agree"></canvas></figure>
-      </div>
-      <div class="legend map-legend"><span class="muted">מ״מ ב${PERIODS[period]}:</span>${SCALE.map(([v, c], i) =>
-        `<span><i style="background:${c}"></i>${v}${SCALE[i + 1] ? '–' + SCALE[i + 1][0] : '+'}</span>`).join('')}</div>
-      <div class="legend map-legend"><span class="muted">כמה מודלים צופים גשם:</span>${AGREE.slice(1).map((c, i) =>
-        `<span><i style="background:${c}"></i>${i + 1}</span>`).join('')}</div>
+      <div class="map-views" role="group" aria-label="איזו מפה">${views().map(([k, t]) =>
+        `<button type="button" class="chip${k === view ? ' on' : ''}" data-view="${k}" aria-pressed="${k === view}">${t}</button>`).join('')}</div>
+      ${view === 'all' ? `<div class="mapgrid">${data.models.map((x, k) => fig(k, `<b>${R.esc(x.m.he)}</b> <small>${R.esc(x.m.code)}</small>`)).join('')}
+        ${fig('agree', `<b>כמה מסכימים</b> <small>≥${AGREE_MM} מ״מ</small>`, 'agree')}</div>`
+        : `<div class="mapone">${fig(view, caption(view), view === 'agree' ? 'agree' : '')}</div>`}
+      ${view !== 'agree' ? `<div class="legend map-legend"><span class="muted">מ״מ ב${PERIODS[period]}:</span>${SCALE.map(([v, c], i) =>
+        `<span><i style="background:${c}"></i>${v}${SCALE[i + 1] ? '–' + SCALE[i + 1][0] : '+'}</span>`).join('')}</div>` : ''}
+      ${view === 'agree' || view === 'all' ? `<div class="legend map-legend"><span class="muted">כמה מודלים צופים גשם:</span>${AGREE.slice(1).map((c, i) =>
+        `<span><i style="background:${c}"></i>${i + 1}</span>`).join('')}</div>` : ''}
+      ${view === 'median' ? '<p class="muted small">חציון: בכל נקודה, הכמות האמצעית מבין חמשת המודלים. היא לא מושפעת ממודל אחד קיצוני, ולכן מתאימה כמפה אחת.</p>' : ''}
       <p class="muted small">רשת של כ-25 ק״מ, כמו הרזולוציה של המודלים הגלובליים, ולכן מקלחת מקומית לא תופיע. המפות עודכנו ב-${R.esc(new Date(data.issued).toLocaleTimeString('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit' }))}.
         ● = המקום שבחרתם. מקור: Open-Meteo.</p>`;
     label();
     draw();
   }
+
+  const views = () => [['median', 'חציון המודלים'], ...data.models.map((x, k) => [String(k), x.m.he]), ['agree', 'כמה מסכימים'], ['all', 'כל המפות']];
+  const caption = v => v === 'median' ? '<b>חציון חמשת המודלים</b>' : v === 'agree' ? `<b>כמה מודלים צופים גשם</b> <small>≥${AGREE_MM} מ״מ</small>`
+    : `<b>${R.esc(data.models[+v].m.he)}</b> <small>${R.esc(data.models[+v].m.code)}</small>`;
+  const fig = (k, cap, cls = '') => `<figure class="mapp ${cls}"><figcaption>${cap}</figcaption><canvas data-k="${k}"></canvas></figure>`;
+  const median = a => { const s = a.filter(v => v != null).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   function draw() {
     const slider = R.$('#map-slider'); if (slider) slider.value = start;
@@ -113,7 +125,12 @@
       const k = cv.dataset.k;
       const vals = k === 'agree'
         ? grids[0].map((_, i) => { const av = grids.filter(g => g[i] != null); return av.length ? av.filter(g => g[i] >= AGREE_MM).length : null; })
+        : k === 'median' ? grids[0].map((_, i) => median(grids.map(g => g[i])))
         : grids[+k];
+      if (cv.closest('.mapone')) {  // one map: as large as fits on the screen, without scrolling past it
+        const box = cv.closest('.mapone').clientWidth;
+        cv.style.width = Math.round(Math.min(box, 460, Math.max(220, (window.innerHeight - 170) * ASPECT))) + 'px';
+      }
       paint(cv, vals, k === 'agree');
     });
   }
