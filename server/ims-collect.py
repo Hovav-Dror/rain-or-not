@@ -9,9 +9,13 @@
                        $IMS_TOKEN or ~/.ims-token), merged into the same hourly files. Fills only hours the live feed
                        left empty, so it is safe to rerun. FROM/TO are YYYY-MM-DD (default 2025-09-01 to today).
                        For long ranges, run it on another machine and bring the result over with import.
-  ims-collect.py import DIR   merge station files made elsewhere (DIR/public/obs/*.json, from a backfill run with
-                       IMS_DATA=DIR) into DATA, filling only empty hours. Takes seconds, so the server never has to
-                       spend hours on the API.
+                       The API's clock is always winter time, whatever its suffix says. Runs before Dec 2026 trusted
+                       the suffix and put summer-time hours one hour early; --replace refetches the range and
+                       overwrites the hours near summer time (backfill --replace 2025-09-01 2025-10-31, and
+                       2026-03-01 2026-10-31).
+  ims-collect.py import DIR [--replace]   merge station files made elsewhere (DIR/public/obs/*.json, from a backfill
+                       run with IMS_DATA=DIR) into DATA, filling only empty hours (--replace: also overwriting the hours
+                       near summer time). Takes seconds, so the server never has to spend hours on the API.
 
 Writes into DATA (default /srv/static/weather-data):
   public/stations.json        gauge stations with coordinates and the first hour collected
@@ -36,7 +40,16 @@ PLACES_URL = 'https://ims.gov.il/he/city_portal/1'
 FC_URL = 'https://ims.gov.il/he/forecast_data/{}'
 WARN_URL = 'https://ims.gov.il/he/warnings'
 API = 'https://api.ims.gov.il/v1/envista/stations'
-IST = dt.timezone(dt.timedelta(hours=2))  # the 10-minute feed is always in Israel standard (winter) time
+IST = dt.timezone(dt.timedelta(hours=2))  # IMS 10-minute data (feed and API) is always in Israel standard (winter) time
+JERUSALEM = ZoneInfo('Asia/Jerusalem')
+
+
+def near_dst(hk, margin=3):
+    """True if the UTC hour hk is within margin hours of Israel summer time: the hours a backfill made before
+    Dec 2026 put one hour too early, since it trusted the API's +03:00 suffix."""
+    t = dt.datetime.strptime(hk, '%Y-%m-%dT%H').replace(tzinfo=dt.timezone.utc)
+    return any((t + dt.timedelta(hours=h)).astimezone(JERUSALEM).utcoffset() == dt.timedelta(hours=3)
+               for h in range(-margin, margin + 1))
 
 
 @contextlib.contextmanager
@@ -97,9 +110,10 @@ def obs():
     except Exception as e: print('warn failed:', e, file=sys.stderr)
 
 
-def merge(path, hours, fill_only=False):
+def merge(path, hours, fill_only=False, replace=()):
     """Write {hour key: {'rain', 'temp', 'feel'}} into a station file, growing it backwards or forwards as needed.
-    fill_only keeps values already there (the live feed's), so a backfill never changes what the site showed."""
+    fill_only keeps values already there (the live feed's), so a backfill never changes what the site showed;
+    hours in replace are overwritten anyway, with None too (to correct wrong hours)."""
     cur = load(path, None)
     keys = sorted(hours)
     if not keys: return cur
@@ -116,11 +130,16 @@ def merge(path, hours, fill_only=False):
         for k, v in hours[hk].items():
             arr = cur.setdefault(k, [])
             arr.extend([None] * (i + 1 - len(arr)))
-            if fill_only and arr[i] is not None: continue
+            if fill_only and arr[i] is not None and hk not in replace: continue
             arr[i] = v
     n = max(len(v) for k, v in cur.items() if k != 'start')
     for k in ('rain', 'temp', 'feel'):
         if k in cur: cur[k].extend([None] * (n - len(cur[k])))
+    lead = next((i for i in range(n) if any(cur[k][i] is not None for k in ('rain', 'temp', 'feel') if k in cur)), 0)
+    if lead:  # replaced hours can leave the file starting with empty hours
+        for k in ('rain', 'temp', 'feel'):
+            if k in cur: cur[k] = cur[k][lead:]
+        cur['start'] = hour_key(t0 + dt.timedelta(hours=lead))
     save(path, cur)
     return cur
 
@@ -176,14 +195,24 @@ def series_hours(cur):
     return out
 
 
-def import_dir(src):
+EMPTY = {'rain': None, 'temp': None, 'feel': None}
+
+
+def import_dir(src, replace=False):
+    """replace: also overwrite the hours near summer time that DIR covers (see near_dst), to carry a corrected
+    backfill over; other hours are still filled only where empty."""
     files = sorted(f for f in os.listdir(f'{src}/public/obs') if f.endswith('.json'))
     with locked():
         stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
         for f in files:
             sid = int(f[:-5])
-            cur = merge(f'{DATA}/public/obs/{f}', series_hours(load(f'{src}/public/obs/{f}', {'start': '2000-01-01T00'})),
-                        fill_only=True)
+            new = load(f'{src}/public/obs/{f}', {'start': '2000-01-01T00'})
+            hours, fix = series_hours(new), set()
+            if replace:
+                t0 = dt.datetime.strptime(new['start'], '%Y-%m-%dT%H')
+                fix = {hk for i in range(len(new.get('rain') or [])) if near_dst(hk := hour_key(t0 + dt.timedelta(hours=i)))}
+                hours = {hk: {**EMPTY, **hours.get(hk, {})} if hk in fix else v for hk, v in {**dict.fromkeys(fix), **hours}.items()}
+            cur = merge(f'{DATA}/public/obs/{f}', hours, fill_only=True, replace=fix)
             if cur and sid in stations: stations[sid]['from'] = cur['start']
         save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))
     print(f'import: {len(files)} stations')
@@ -211,8 +240,10 @@ def api_get(url, hdr, tries=12):
             time.sleep(2)
 
 
-def backfill(start='2025-09-01', end=None):
-    """Past gauge data from the IMS API (api.ims.gov.il, Envista), in month chunks per station."""
+def backfill(start='2025-09-01', end=None, replace=False):
+    """Past gauge data from the IMS API (api.ims.gov.il, Envista), in month chunks per station.
+    replace: refetch every month and overwrite the hours near summer time in the range (see near_dst); a station
+    with a failed month is left untouched, so rerun it."""
     hdr = {**UA, 'Authorization': 'ApiToken ' + token()}
     start = dt.date.fromisoformat(start)
     end = dt.date.fromisoformat(end) if end else dt.date.today()
@@ -226,6 +257,7 @@ def backfill(start='2025-09-01', end=None):
         if not a or a.get('timebase') != 10:
             print('skip', sid, 'not a 10-minute station in the API', file=sys.stderr); continue
         slots = {}  # hour key -> {slot: {'r', 't', 'f'}}
+        bad = False
         per_month = {}
         for k, v in series_hours(load(f'{DATA}/public/obs/{sid}.json', None) or {'start': '2000-01-01T00'}).items():
             if v.get('rain') is not None: per_month[k[:7]] = per_month.get(k[:7], 0) + 1
@@ -233,17 +265,18 @@ def backfill(start='2025-09-01', end=None):
         d = start
         while d <= end:
             nxt = min((d.replace(day=1) + dt.timedelta(days=32)).replace(day=1), end + dt.timedelta(days=1))
-            if f'{d:%Y-%m}' in have and nxt <= dt.date.today() - dt.timedelta(days=1):  # the current month is always fetched
+            if not replace and f'{d:%Y-%m}' in have and nxt <= dt.date.today() - dt.timedelta(days=1):  # the current month is always fetched
                 d = nxt; continue
             url = f'{API}/{sid}/data?from={d:%Y/%m/%d}&to={nxt:%Y/%m/%d}'
             try:
                 rows = api_get(url, hdr)
             except Exception as e:
-                print('skip', sid, d, e, file=sys.stderr); failed += 1; rows = []
+                print('skip', sid, d, e, file=sys.stderr); failed += 1; rows = []; bad = True
             for row in rows:
                 ch = {c['name']: c['value'] for c in row['channels'] if c.get('valid') and c.get('status') == 1}
                 if ch.get('Rain') is None: continue
-                t_end = dt.datetime.fromisoformat(row['datetime']).astimezone(dt.timezone.utc)
+                # The clock is always winter time (IMS API guide), even when the suffix says +03:00: ignore the suffix.
+                t_end = dt.datetime.fromisoformat(row['datetime'][:19]).replace(tzinfo=IST).astimezone(dt.timezone.utc)
                 if t_end.minute % 10: continue
                 st = t_end - dt.timedelta(minutes=10)  # same convention as the live feed: the hour the value started in
                 t = ch.get('TD')
@@ -252,8 +285,18 @@ def backfill(start='2025-09-01', end=None):
             d = nxt
             time.sleep(0.5)
         hours = {hk: hour_values(v) for hk, v in slots.items()}
+        fix = set()
+        if replace:
+            if bad:
+                print('replace: left', sid, 'unchanged after a failed month', file=sys.stderr); continue
+            t = dt.datetime.combine(start, dt.time(), IST).astimezone(dt.timezone.utc) - dt.timedelta(hours=3)
+            stop = dt.datetime.combine(end + dt.timedelta(days=1), dt.time(), IST).astimezone(dt.timezone.utc) + dt.timedelta(hours=3)
+            while t < stop:
+                if near_dst(hour_key(t)): fix.add(hour_key(t))
+                t += dt.timedelta(hours=1)
+            hours = {**{hk: EMPTY for hk in fix}, **hours}
         with locked():
-            cur = merge(f'{DATA}/public/obs/{sid}.json', hours, fill_only=True)
+            cur = merge(f'{DATA}/public/obs/{sid}.json', hours, fill_only=True, replace=fix)
             all_st = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
             if cur and sid in all_st:
                 all_st[sid]['from'] = cur['start']
@@ -320,4 +363,6 @@ def fc():
 
 
 if __name__ == '__main__':
-    {'obs': obs, 'fc': fc, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*sys.argv[2:])
+    args = [a for a in sys.argv[2:] if a != '--replace']
+    kw = {'replace': True} if '--replace' in sys.argv[2:] else {}
+    {'obs': obs, 'fc': fc, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*args, **kw)

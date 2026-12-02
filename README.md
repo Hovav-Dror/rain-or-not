@@ -59,6 +59,9 @@ hours: run it on a local machine and send only the result to the server:
 `cd ~/weather-ims && python3 ims-collect.py import backfill` (seconds; fills only empty hours, so live values stay).
 A rerun skips months that are already nearly full, so it only fetches what failed. For a short gap on the server,
 `python3 ims-collect.py backfill 2026-12-01` there is enough.
+The API's times are always winter time (UTC+2), even when they end in `+03:00`, so the import ignores the suffix.
+Runs before Dec 2026 trusted it and put summer-time hours one hour early. To correct such data, run `backfill --replace`
+for the summer months (`2025-09-01 2025-10-31` and `2026-03-01 2026-10-31`), then `import backfill --replace` on the server.
 GitHub Pages has no `ims/`, so it shows Open-Meteo only.
 Data: Israel Meteorological Service, credited on the site as their terms require.
 
