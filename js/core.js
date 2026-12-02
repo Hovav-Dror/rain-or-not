@@ -72,8 +72,8 @@ window.R = window.R || {};
   R.mean = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   R.median = a => { const v = a.filter(x => x != null).sort((x, y) => x - y); if (!v.length) return null; const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
   R.pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
-  R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 1 ? 'i1' : v < 5 ? 'i2' : v < 15 ? 'i3' : 'i4';
-  R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 1 ? 'טפטוף' : v < 5 ? 'גשם קל' : v < 15 ? 'גשם' : 'גשם חזק';
+  R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 0.3 ? 'i1' : v < 1.5 ? 'i2' : v < 5 ? 'i3' : 'i4';
+  R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 0.3 ? 'טפטוף' : v < 1.5 ? 'גשם קל' : v < 5 ? 'גשם' : 'גשם חזק';
   /** Hourly table cell: the mm number with the intensity word under it, so the colour needs no legend. */
   R.iCell = v => `${R.fmtMM(v)}${v != null && v >= 0.05 ? `<small class="iw">${R.iLabel(v)}</small>` : ''}`;
   /** Open-Meteo model to fetch for a truth source (the IMS gauge source falls back to ERA5). */
