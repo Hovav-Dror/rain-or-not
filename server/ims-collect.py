@@ -5,6 +5,13 @@
                        kept as hourly totals per station, so an archive builds up from the first run.
   ims-collect.py fc    every 3 hours: IMS hourly forecast per town (the feed behind ims.gov.il city pages),
                        published for the site and archived per run, so IMS can later be scored like the models.
+  ims-collect.py backfill [FROM [TO]]   once, by hand: past 10-minute gauge data from the IMS API (needs a token in
+                       $IMS_TOKEN or ~/.ims-token), merged into the same hourly files. Fills only hours the live feed
+                       left empty, so it is safe to rerun. FROM/TO are YYYY-MM-DD (default 2025-09-01 to today).
+                       For long ranges, run it on another machine and bring the result over with import.
+  ims-collect.py import DIR   merge station files made elsewhere (DIR/public/obs/*.json, from a backfill run with
+                       IMS_DATA=DIR) into DATA, filling only empty hours. Takes seconds, so the server never has to
+                       spend hours on the API.
 
 Writes into DATA (default /srv/static/weather-data):
   public/stations.json        gauge stations with coordinates and the first hour collected
@@ -19,7 +26,7 @@ public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it in
 Data: Israel Meteorological Service. Python 3 standard library only.
 """
 from zoneinfo import ZoneInfo
-import datetime as dt, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
+import contextlib, datetime as dt, fcntl, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 DATA = os.environ.get('IMS_DATA', '/srv/static/weather-data')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,13 +35,23 @@ OBS_URL = 'https://ims.gov.il/sites/default/files/ims_data/xml_files/imslasthour
 PLACES_URL = 'https://ims.gov.il/he/city_portal/1'
 FC_URL = 'https://ims.gov.il/he/forecast_data/{}'
 WARN_URL = 'https://ims.gov.il/he/warnings'
+API = 'https://api.ims.gov.il/v1/envista/stations'
 IST = dt.timezone(dt.timedelta(hours=2))  # the 10-minute feed is always in Israel standard (winter) time
 
 
-def get(url, tries=4):
+@contextlib.contextmanager
+def locked():
+    """obs (cron) and backfill both rewrite public/obs/*.json; this keeps them from overwriting each other."""
+    os.makedirs(DATA, exist_ok=True)
+    with open(f'{DATA}/.obs.lock', 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def get(url, tries=4, headers=UA):
     for a in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
                 return r.read()
         except Exception as e:
             if a == tries - 1: raise
@@ -75,6 +92,47 @@ def apparent(t, rh, ws):
 
 def obs():
     root = ET.fromstring(get(OBS_URL))
+    with locked(): _obs(root)
+    try: warn()  # runs with obs (every 20 minutes), so no extra cron line is needed
+    except Exception as e: print('warn failed:', e, file=sys.stderr)
+
+
+def merge(path, hours, fill_only=False):
+    """Write {hour key: {'rain', 'temp', 'feel'}} into a station file, growing it backwards or forwards as needed.
+    fill_only keeps values already there (the live feed's), so a backfill never changes what the site showed."""
+    cur = load(path, None)
+    keys = sorted(hours)
+    if not keys: return cur
+    hk0 = lambda k: dt.datetime.strptime(k, '%Y-%m-%dT%H')
+    if cur is None: cur = {'start': keys[0], 'rain': []}
+    shift = int((hk0(cur['start']) - hk0(keys[0])).total_seconds() // 3600)
+    if shift > 0:  # earlier than the file starts: move the start back and pad every series
+        for k in ('rain', 'temp', 'feel'):
+            if k in cur: cur[k] = [None] * shift + cur[k]
+        cur['start'] = keys[0]
+    t0 = hk0(cur['start'])
+    for hk in keys:
+        i = int((hk0(hk) - t0).total_seconds() // 3600)
+        for k, v in hours[hk].items():
+            arr = cur.setdefault(k, [])
+            arr.extend([None] * (i + 1 - len(arr)))
+            if fill_only and arr[i] is not None: continue
+            arr[i] = v
+    n = max(len(v) for k, v in cur.items() if k != 'start')
+    for k in ('rain', 'temp', 'feel'):
+        if k in cur: cur[k].extend([None] * (n - len(cur[k])))
+    save(path, cur)
+    return cur
+
+
+def hour_values(slots):
+    """Six 10-minute slots {'0'..'5': {'r', 't', 'f'}} -> one hour: rain total only if all six arrived,
+    temperature and apparent temperature at the end of the hour."""
+    return {'rain': round(sum(v['r'] for v in slots.values()), 2) if len(slots) == 6 else None,
+            'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}
+
+
+def _obs(root):
     touched = {}  # station -> set of hour keys
     irregular = set()
     raw = load(f'{DATA}/raw/obs-recent.json', {})
@@ -100,27 +158,110 @@ def obs():
     for i in irregular:
         if i in stations: stations[i]['irregular'] = True  # the site skips these as "actual" rain
     for stn, hours in touched.items():
-        path = f'{DATA}/public/obs/{stn}.json'
-        cur = load(path, None)
-        for hk in sorted(hours):
-            slots = {k: (v if isinstance(v, dict) else {'r': v}) for k, v in raw[stn][hk].items()}
-            vals = {'rain': round(sum(v['r'] for v in slots.values()), 2) if len(slots) == 6 else None,  # complete hours only
-                    'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}       # at the end of the hour
-            t = dt.datetime.strptime(hk, '%Y-%m-%dT%H')
-            if cur is None: cur = {'start': hk, 'rain': []}
-            i = int((t - dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H')).total_seconds() // 3600)
-            if i < 0: continue
-            for k, v in vals.items():
-                arr = cur.setdefault(k, [])
-                arr.extend([None] * (i + 1 - len(arr)))
-                arr[i] = v
-        save(path, cur)
+        cur = merge(f'{DATA}/public/obs/{stn}.json', {hk: hour_values(
+            {k: (v if isinstance(v, dict) else {'r': v}) for k, v in raw[stn][hk].items()}) for hk in hours})
         s = stations.get(int(stn))
         if s is not None and 'from' not in s: s['from'] = cur['start']
     save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))
     print(f'obs: {len(touched)} stations updated')
-    try: warn()  # runs with obs (every 20 minutes), so no extra cron line is needed
-    except Exception as e: print('warn failed:', e, file=sys.stderr)
+
+
+def series_hours(cur):
+    """A station file -> {hour key: {'rain', 'temp', 'feel'}} for the hours that have any value."""
+    t0 = dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H')
+    out = {}
+    for k in ('rain', 'temp', 'feel'):
+        for i, v in enumerate(cur.get(k) or []):
+            if v is not None: out.setdefault(hour_key(t0 + dt.timedelta(hours=i)), {})[k] = v
+    return out
+
+
+def import_dir(src):
+    files = sorted(f for f in os.listdir(f'{src}/public/obs') if f.endswith('.json'))
+    with locked():
+        stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+        for f in files:
+            sid = int(f[:-5])
+            cur = merge(f'{DATA}/public/obs/{f}', series_hours(load(f'{src}/public/obs/{f}', {'start': '2000-01-01T00'})),
+                        fill_only=True)
+            if cur and sid in stations: stations[sid]['from'] = cur['start']
+        save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))
+    print(f'import: {len(files)} stations')
+
+
+def token():
+    t = os.environ.get('IMS_TOKEN')
+    if not t:
+        try:
+            with open(os.path.expanduser('~/.ims-token')) as f: t = f.read().strip()
+        except FileNotFoundError:
+            sys.exit('backfill needs an IMS API token in $IMS_TOKEN or ~/.ims-token')
+    return t
+
+
+def api_get(url, hdr, tries=12):
+    """The IMS API answers most requests (about 70% in Dec 2026, at random) with an HTML error page instead of JSON;
+    retrying soon works, so many quick tries beat a few slow ones. An empty body means no data for that range."""
+    for a in range(tries):
+        body = get(url, headers=hdr)
+        if not body.strip(): return []
+        try: return json.loads(body)['data']
+        except ValueError:
+            if a == tries - 1: raise ValueError('no JSON after %d tries' % tries)
+            time.sleep(2)
+
+
+def backfill(start='2025-09-01', end=None):
+    """Past gauge data from the IMS API (api.ims.gov.il, Envista), in month chunks per station."""
+    hdr = {**UA, 'Authorization': 'ApiToken ' + token()}
+    start = dt.date.fromisoformat(start)
+    end = dt.date.fromisoformat(end) if end else dt.date.today()
+    api = {s['stationId']: s for s in json.loads(get(API, headers=hdr))}
+    with locked():
+        stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+    if os.environ.get('IMS_LIMIT'): stations = dict(list(stations.items())[:int(os.environ['IMS_LIMIT'])])
+    done = failed = 0
+    for sid in sorted(stations):
+        a = api.get(sid)
+        if not a or a.get('timebase') != 10:
+            print('skip', sid, 'not a 10-minute station in the API', file=sys.stderr); continue
+        slots = {}  # hour key -> {slot: {'r', 't', 'f'}}
+        per_month = {}
+        for k, v in series_hours(load(f'{DATA}/public/obs/{sid}.json', None) or {'start': '2000-01-01T00'}).items():
+            if v.get('rain') is not None: per_month[k[:7]] = per_month.get(k[:7], 0) + 1
+        have = {m for m, n in per_month.items() if n >= 0.9 * 24 * 28}  # nearly full months: a rerun skips them
+        d = start
+        while d <= end:
+            nxt = min((d.replace(day=1) + dt.timedelta(days=32)).replace(day=1), end + dt.timedelta(days=1))
+            if f'{d:%Y-%m}' in have and nxt <= dt.date.today() - dt.timedelta(days=1):  # the current month is always fetched
+                d = nxt; continue
+            url = f'{API}/{sid}/data?from={d:%Y/%m/%d}&to={nxt:%Y/%m/%d}'
+            try:
+                rows = api_get(url, hdr)
+            except Exception as e:
+                print('skip', sid, d, e, file=sys.stderr); failed += 1; rows = []
+            for row in rows:
+                ch = {c['name']: c['value'] for c in row['channels'] if c.get('valid') and c.get('status') == 1}
+                if ch.get('Rain') is None: continue
+                t_end = dt.datetime.fromisoformat(row['datetime']).astimezone(dt.timezone.utc)
+                if t_end.minute % 10: continue
+                st = t_end - dt.timedelta(minutes=10)  # same convention as the live feed: the hour the value started in
+                t = ch.get('TD')
+                slots.setdefault(hour_key(st), {})[str(st.minute // 10)] = {
+                    'r': float(ch['Rain']), 't': t, 'f': apparent(t, ch.get('RH'), ch.get('WS'))}
+            d = nxt
+            time.sleep(0.5)
+        hours = {hk: hour_values(v) for hk, v in slots.items()}
+        with locked():
+            cur = merge(f'{DATA}/public/obs/{sid}.json', hours, fill_only=True)
+            all_st = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+            if cur and sid in all_st:
+                all_st[sid]['from'] = cur['start']
+                save(f'{DATA}/public/stations.json', sorted(all_st.values(), key=lambda s: s['id']))
+        done += 1
+        wet = sum(1 for h in hours.values() if h['rain'])
+        print(f"backfill {sid} {stations[sid].get('en', '')}: {len(hours)} hours, {wet} with rain", flush=True)
+    print(f'backfill: {done} stations' + (f', {failed} months failed (rerun to fill them)' if failed else ''))
 
 
 def warn():
@@ -179,4 +320,4 @@ def fc():
 
 
 if __name__ == '__main__':
-    {'obs': obs, 'fc': fc}[sys.argv[1]]()
+    {'obs': obs, 'fc': fc, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*sys.argv[2:])

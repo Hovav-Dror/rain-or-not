@@ -135,6 +135,11 @@ say "IMS collector"
 rsync -a "$ROOT/server/" "$HOST:$IMS_BIN/" || die "could not copy the IMS collector"
 remote "mkdir -p $(q "$IMS_DATA/public") && ln -sfn $(q "$IMS_DATA/public") $(q "$REL/ims")"
 echo "collector in $IMS_BIN, data linked as $REL/ims"
+# The IMS API token (for `ims-collect.py backfill`) lives outside the repo, in ~/.ims-token here and on the server.
+if [ -f "$HOME/.ims-token" ]; then
+  remote "umask 077 && cat > .ims-token" < "$HOME/.ims-token" || die "could not copy the IMS API token"
+  echo "IMS API token copied to ~/.ims-token on $HOST"
+fi
 
 say "Switching"
 switch_to "$REL"
