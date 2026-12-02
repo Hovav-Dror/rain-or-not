@@ -9,7 +9,7 @@
   const ASPECT = (BOX.e - BOX.w) * Math.cos(31.5 * Math.PI / 180) / (BOX.n - BOX.s);
   const PERIODS = { 6: '6 שעות', 24: 'יממה', 72: '3 ימים' };
   // mm in the period -> colour (light to heavy), the same idea as the intensity pills
-  const SCALE = [[0.2, 'rgba(103,232,249,.55)'], [1, '#22d3ee'], [3, '#3b82f6'], [6, '#1d4ed8'], [10, '#7c3aed'], [20, '#c026d3'], [40, '#e11d48']];
+  const SCALE = [[0.2, 'rgba(103,232,249,.55)'], [1, '#22d3ee'], [3, '#3b82f6'], [6, '#1d4ed8'], [10, '#fbbf24'], [20, '#f97316'], [40, '#e11d48']];
   const AGREE = ['rgba(0,0,0,0)', 'rgba(148,163,184,.35)', 'rgba(96,165,250,.45)', 'rgba(59,130,246,.65)', 'rgba(37,99,235,.85)', '#1e40af'];
   const AGREE_MM = 1;
   let data = null, loading = null, period = 6, start = null;
@@ -193,7 +193,7 @@
     // the chosen place
     const L = R.state.loc;
     if (L && L.lat >= BOX.s && L.lat <= BOX.n && L.lon >= BOX.w && L.lon <= BOX.e) {
-      g.fillStyle = '#fb923c'; g.strokeStyle = '#0b1220'; g.lineWidth = 2;
+      g.fillStyle = '#ffffff'; g.strokeStyle = '#0b1220'; g.lineWidth = 2;
       g.beginPath(); g.arc(X(L.lon), Y(L.lat), 4.5, 0, 7); g.fill(); g.stroke();
     }
   }
