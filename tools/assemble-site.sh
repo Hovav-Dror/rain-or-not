@@ -25,4 +25,7 @@ if n1 < 7 or n2 != 1:
     sys.exit(f'assemble: expected 7 scripts and 1 stylesheet in index.html, found {n1} and {n2}')
 open(path, 'w', encoding='utf-8').write(h)
 PY
+# The page compares this with its own ?v= when it comes back to the screen and picks up a new deploy
+# (an installed app on iOS resumes the old page from memory and never reloads by itself).
+printf '{"v":"%s"}\n' "$V" > "$OUT/version.json"
 echo "assembled $(find "$OUT" -type f | wc -l | tr -d ' ') files in $OUT (v=$V)"

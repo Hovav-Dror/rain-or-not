@@ -266,6 +266,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 
 #toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:50%;transform:translate(-50%,30px);opacity:0;background:var(--panel2);border:1px solid var(--line2);padding:10px 16px;border-radius:12px;transition:.25s;z-index:50;pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
+#update-bar{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);background:var(--acc);color:#fff;border:0;padding:12px 18px;border-radius:12px;font:inherit;font-weight:500;cursor:pointer;z-index:49;box-shadow:0 6px 20px rgba(0,0,0,.35)}
 
 @media (max-width:700px){
   .two{grid-template-columns:1fr;gap:0}

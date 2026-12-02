@@ -32,7 +32,7 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 Open `index.html` in a browser, or serve the folder (`python3 -m http.server`).
 `./build.sh` produces a single self-contained `dist/rain-or-not.html`.
 
-Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (it also adds `?v=<commit>` to the JS/CSS links so browsers pick up new versions). Any static host works too.
+Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (it also adds `?v=<commit>` to the JS/CSS links and writes `version.json`, which the open page checks whenever it returns to the screen, so an installed app picks up a new deploy without being closed). Any static host works too.
 
 ## IMS data (numbersguys.com only)
 `server/ims-collect.py` runs from cron on the server (installed by `tools/deploy.sh` into `~/weather-ims`) and writes to

@@ -66,7 +66,7 @@ check_live() {
   cmp -s "$tmpd/index.html" "$SITE/index.html" || { rm -rf "$tmpd"; die "the live home page is not this build (cache, wrong symlink or nginx root?)"; }
   rm -rf "$tmpd"
   echo "home page: matches this build"
-  for f in js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html ims/stations.json ims/fc/index.json ims/grid/ecmwf_ifs025.json; do
+  for f in version.json js/core.js css/style.css sw.js manifest.webmanifest icons/icon-192.png rain-or-not.html ims/stations.json ims/fc/index.json ims/grid/ecmwf_ifs025.json; do
     curl -fsS --max-time 20 -o /dev/null "$URL$f" || die "missing on the live site: $f"
     echo "ok: $f  ($(header "$URL$f" content-type))"
   done
@@ -92,7 +92,7 @@ fi
 rev="$(git -C "$ROOT" rev-parse --short HEAD)"
 if ! git -C "$ROOT" diff --quiet HEAD -- . ':!dist'; then
   [ "$DIRTY_OK" = 1 ] || die "uncommitted changes; commit first, or pass --allow-dirty"
-  rev="$rev-dirty"
+  rev="$rev-dirty$(date +%H%M%S)"   # unique, so the page sees each dirty deploy as new
 fi
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 SITE="$WORK/site"

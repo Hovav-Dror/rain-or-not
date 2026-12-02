@@ -68,6 +68,39 @@
     });
   }
 
+  /* New deploys. An installed app on iOS comes back from the background with the old page still in memory,
+   * and has no reload button, so the page checks version.json itself whenever it returns to the screen.
+   * On forecast, map and about it reloads at once (the URL keeps the place, tab and windows); on backtest
+   * and stats a reload would drop results the user ran, so it offers a button instead.
+   * Only the assembled site has ?v= on its scripts; a local copy without it never checks. */
+  function initUpdates() {
+    const s = document.querySelector('script[src*="js/app.js?v="]');
+    const mine = s && new URL(s.src).searchParams.get('v');
+    if (!mine) return;
+    let last = 0, offered = false;
+    async function check() {
+      if (document.visibilityState !== 'visible' || offered || Date.now() - last < 60e3) return;
+      last = Date.now();
+      let v;
+      try {
+        const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!r.ok) return;
+        v = (await r.json()).v;
+      } catch (e) { return; }   // offline: keep the page as it is
+      if (!v || v === mine) return;
+      if (['forecast', 'map', 'about'].includes(R.currentTab)) { R.syncURL(); location.reload(); return; }
+      offered = true;
+      const bar = document.createElement('button');
+      bar.id = 'update-bar'; bar.type = 'button';
+      bar.textContent = 'יש גרסה חדשה של האתר. לחצו לרענון';
+      bar.addEventListener('click', () => { R.syncURL(); location.reload(); });
+      document.body.appendChild(bar);
+    }
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', e => { if (e.persisted) check(); });
+    window.addEventListener('focus', check);
+  }
+
   /* Installable web app: service worker (offline page) and an install button where the browser offers one. */
   function initInstall() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -102,5 +135,6 @@
     R.go(u.tab || 'forecast');
     R.onLoc(() => R.syncURL());
     initInstall();
+    initUpdates();
   });
 })(window.R);
