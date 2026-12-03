@@ -178,7 +178,7 @@
       ${view === 'median' ? '<p class="muted small">חציון: בכל נקודה, הכמות האמצעית מבין חמשת המודלים. היא לא מושפעת ממודל אחד קיצוני, ולכן מתאימה כמפה אחת.</p>' : ''}
       <p class="muted small">בשעות שעברו, המפה מראה מה שהמודלים חישבו בשעות הראשונות של כל ריצה, הכי קרוב למה שירד ברשת שלהם. בשעות הבאות היא מראה את התחזית.
         רשת של כ-25 ק״מ, כמו הרזולוציה של המודלים הגלובליים, ולכן מקלחת מקומית לא תופיע. המפות עודכנו ב-${R.esc(new Date(data.issued).toLocaleTimeString('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit' }))}.
-        ● = המקום שבחרתם. מקור: Open-Meteo${gauges ? ', ומדי הגשם של השירות המטאורולוגי' : ''}.</p>`;
+        ◎ = המקום שבחרתם. מקור: Open-Meteo${gauges ? ', ומדי הגשם של השירות המטאורולוגי' : ''}.</p>`;
     update();
   }
 
@@ -265,10 +265,13 @@
     for (const lake of [KINNERET, DEAD_SEA]) { poly(lake, true); g.fill(); g.stroke(); }
     // towns
     const small = W < 140;
+    const P = R.state.loc;
+    const near = (la, lo) => !small && P && P.name && Math.hypot(X(lo) - X(P.lon), Y(la) - Y(P.lat)) < 30;
     g.font = `${small ? 9 : 11}px Heebo, sans-serif`; g.textAlign = 'right'; g.direction = 'rtl';
     for (const [name, la, lo, east] of TOWNS) {
       g.fillStyle = 'rgba(226,232,240,.9)'; g.beginPath(); g.arc(X(lo), Y(la), 1.6, 0, 7); g.fill();
       if (small && (name === 'טבריה' || name === 'אילת')) continue;
+      if (near(la, lo)) continue;   // the chosen place's own label goes there
       g.textAlign = east ? 'left' : 'right';
       g.strokeStyle = 'rgba(10,19,34,.8)'; g.lineWidth = 3; g.strokeText(name, X(lo) + (east ? 4 : -4), Y(la) + 4);
       g.fillText(name, X(lo) + (east ? 4 : -4), Y(la) + 4);
@@ -280,11 +283,20 @@
       if (c) { g.fillStyle = c; g.fill(); g.strokeStyle = '#0b1220'; g.lineWidth = 1.5; g.stroke(); }
       else { g.strokeStyle = 'rgba(226,232,240,.7)'; g.lineWidth = 1.2; g.stroke(); }
     }
-    // the chosen place
+    // the chosen place: a target ring, unlike the town and gauge dots, with its name on the large maps
     const L = R.state.loc;
     if (L && L.lat >= BOX.s && L.lat <= BOX.n && L.lon >= BOX.w && L.lon <= BOX.e) {
-      g.fillStyle = '#ffffff'; g.strokeStyle = '#0b1220'; g.lineWidth = 2;
-      g.beginPath(); g.arc(X(L.lon), Y(L.lat), 4.5, 0, 7); g.fill(); g.stroke();
+      const x = X(L.lon), y = Y(L.lat), r = small ? 5 : 8;
+      g.lineWidth = small ? 3.5 : 5; g.strokeStyle = 'rgba(11,18,32,.85)';
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+      g.lineWidth = small ? 1.8 : 2.5; g.strokeStyle = '#ffffff';
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+      g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x, y, small ? 1.6 : 2.5, 0, 7); g.fill();
+      if (!small && L.name) {
+        g.font = '700 13px Heebo, sans-serif'; g.textAlign = 'right';
+        g.strokeStyle = 'rgba(10,19,34,.9)'; g.lineWidth = 4; g.strokeText(L.name, x - r - 4, y - r);
+        g.fillStyle = '#ffffff'; g.fillText(L.name, x - r - 4, y - r);
+      }
     }
   }
 })(window.R);
