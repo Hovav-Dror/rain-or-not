@@ -1,12 +1,22 @@
 /* App shell: tabs, settings, shareable URL. */
 (function (R) {
   'use strict';
-  const TABS = ['forecast', 'map', 'backtest', 'stats', 'about'];
+  const TABS = ['forecast', 'map', 'accuracy', 'about'];
+  // Before the redesign "backtest" and "stats" were tabs of their own; old links and buttons still use them.
+  const ACC = { backtest: 'bt', stats: 'st' };
+  let accView = 'bt';
+  function showAcc(v) {
+    accView = v;
+    ['bt', 'st'].forEach(k => {
+      R.$('#acc-' + k).hidden = k !== v;
+      const b = R.$(`[data-acc="${k}"]`); b.classList.toggle('on', k === v); b.setAttribute('aria-pressed', k === v);
+    });
+  }
   R.currentTab = 'forecast';
 
   function readURL() {
     const p = new URLSearchParams(location.search);
-    const out = { tab: p.get('tab') };
+    const out = { tab: p.get('tab'), day: p.get('day') != null ? +p.get('day') : null };
     const lat = parseFloat(p.get('lat')), lon = parseFloat(p.get('lon'));
     if (isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) out.loc = { lat, lon, name: (p.get('name') || 'מיקום').slice(0, 60), region: (p.get('region') || '').slice(0, 40) };
     const wp = s => { const [date, f, t] = s.split('_'); return /^\d{4}-\d\d-\d\d$/.test(date) ? { date, from: +f, to: +t } : null; };
@@ -19,13 +29,13 @@
   R.viewQuery = function (full) {
     const l = R.state.loc, home = R.store.get('home', null);
     const p = new URLSearchParams();
-    p.set('tab', R.currentTab);
+    p.set('tab', R.currentTab === 'accuracy' ? (accView === 'st' ? 'stats' : 'backtest') : R.currentTab);
     if (full || !home || R.locKey(home) !== R.locKey(l)) {
       p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
       if (l.region) p.set('region', l.region);
     }
-    if (R.currentTab === 'forecast') p.set('w', R.forecast.getWindows().map(w => `${w.date}_${w.from}_${w.to}`).join(','));
-    if (R.currentTab === 'backtest') { const b = R.backtest.params(); p.set('bt', `${b.date}_${b.from}_${b.to}`); }
+    if (R.currentTab === 'forecast') Object.entries(R.forecast.urlParams()).forEach(([k, v]) => p.set(k, v));
+    if (R.currentTab === 'accuracy' && accView === 'bt') { const b = R.backtest.params(); p.set('bt', `${b.date}_${b.from}_${b.to}`); }
     return '?' + p.toString();
   };
   R.syncURL = function () {
@@ -33,6 +43,7 @@
   };
 
   R.go = function (tab) {
+    if (ACC[tab]) { showAcc(ACC[tab]); tab = 'accuracy'; }
     if (!TABS.includes(tab)) tab = 'forecast';
     R.currentTab = tab;
     TABS.forEach(t => {
@@ -58,7 +69,7 @@
     R.$('#set-extra').addEventListener('change', () => {
       R.settings.extra = R.$$('#set-extra input:checked').map(i => i.value); R.saveSettings();
       if (R.currentTab === 'forecast') R.forecast.show();
-      R.toast('המודלים עודכנו. בבדיעבד ובסטטיסטיקה — הריצו שוב.');
+      R.toast('המודלים עודכנו. בלשונית ״דיוק״ צריך להריץ שוב את הבדיקה.');
     });
     R.$('#share').addEventListener('click', async () => {
       R.syncURL();
@@ -126,7 +137,8 @@
     else if (home && isFinite(home.lat) && isFinite(home.lon)) R.state.loc = home;
     R.initPlaces();
     initSettings();
-    R.forecast.init(u.windows);
+    R.forecast.init(u.windows, u.day);
+    R.$$('[data-acc]').forEach(b => b.addEventListener('click', () => { showAcc(b.dataset.acc); R.syncURL(); }));
     R.backtest.init(u.bt);
     R.stats.init();
     R.map.init();
@@ -137,11 +149,6 @@
     // Returning visitors get a short header (and a folded place card, see places.js).
     document.body.classList.toggle('returning', !!R.store.get('seen', false));
     R.store.set('seen', true);
-    R.$('#fc-edit-win').addEventListener('click', () => {
-      const c = R.$('#win-card');
-      c.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      const f = c.querySelector('select'); if (f) f.focus({ preventScroll: true });
-    });
     initInstall();
     initUpdates();
     R.watch.init();

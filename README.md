@@ -8,7 +8,11 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 ## Features
 
 **תחזית (Forecast)**
-- Multiple activity windows (date + hours), per-model total and hourly heat table
+- Opens on today (from the current hour) in full and tomorrow as a short card; chips pick another day
+- One plain sentence per card (median of the models per hour, how spread out, the wettest 3 hours, hedged by agreement)
+- Hourly grid open by default: one square per model, the median and the temperature
+- Everything else (model cards, ensembles, IMS forecast, gauge, the full numbers table) folds under "למה?"
+- "שעות משלי": multiple activity windows (date + hours), shareable as ?w=
 - Verdict from model agreement (e.g. "3 of 5 models predict rain")
 - Ensemble probability (ECMWF ENS, GEFS, ICON EPS — % of members with rain in the window)
 - Temperature / gusts context, full-day strip to see if shifting the activity helps
@@ -21,13 +25,13 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
   worker, and in the background via Periodic Background Sync where available (installed app, Chrome/Android).
   There is no push server, so iPhone gets the change only when the app is opened.
 
-**בדיעבד (Hindcast)** — pick a past date & hours:
+**דיוק → יום מסוים (Hindcast)** — pick a past date & hours:
 - What each model predicted 0–7 days before (Open-Meteo Previous Runs API) vs. what actually fell
 - "Who was right, and from when": the earliest lead from which each model stayed correct
 - Matrix with ✓/✗ per lead, evolution chart, hourly detail per run
 - Truth from ERA5 / ERA5-Land / IFS analysis, or enter a measured amount manually
 
-**מי מדויק? (Statistics)** — over 30 days … 1 year, or the last rainy season, optionally for specific hours:
+**דיוק → לאורך זמן (Statistics)** — over 30 days … 1 year, or the last rainy season, optionally for specific hours:
 - **Contested days** only (≥1 model wet and ≥1 dry) — who was right when they disagreed, incl. "majority vote"
 - Agreement histogram + calibration: when k of 5 models predict rain, how often did it rain
 - Accuracy vs lead time (contested accuracy, CSI, POD, FAR, MAE), full metrics table, pairwise agreement matrix

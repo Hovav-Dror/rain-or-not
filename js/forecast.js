@@ -1,8 +1,12 @@
-/* Tab 1: live forecast for activity windows. */
+/* Tab 1: live forecast. By default it shows a day (today from the current hour, or a whole later day) in full,
+ * and the day after it as a short card; "שעות משלי" switches to the user's own activity windows. */
 (function (R) {
   'use strict';
   const F = R.forecast = {};
   let windows = [];
+  let mode = 'days';   // days | custom
+  let dayIdx = 0;      // days mode: which day is shown in full (0 = today)
+  const NDAYS = 3;
   let data = null, loadedFor = null, loading = null;
   let hView = 'rain'; // hourly detail view: rain | temp | feel
   const HVIEWS = { rain: 'גשם', temp: 'טמפרטורה', feel: 'מורגש' };
@@ -19,11 +23,28 @@
     return (ws || []).filter(w => w && w.date >= today && w.date <= last && w.from >= 0 && w.to <= 24 && w.to > w.from);
   }
 
-  F.init = function (urlWindows) {
-    windows = validWindows(urlWindows);
-    if (!windows.length) windows = validWindows(R.store.get('windows', []));
+  /** The windows on screen: in days mode the chosen day and the next one; otherwise the user's windows. */
+  function dayWin(i) {
+    const date = R.addDays(R.todayStr(), i);
+    return i === 0 ? { date, from: Math.min(R.nowHour(), 23), to: 24, today: true } : { date, from: 0, to: 24 };
+  }
+  const shownWindows = () => mode === 'days' ? [dayWin(dayIdx), dayWin(dayIdx + 1)] : windows;
+
+  F.init = function (urlWindows, urlDay) {
+    const fromURL = validWindows(urlWindows);
+    windows = fromURL.length ? fromURL : validWindows(R.store.get('windows', []));
     if (!windows.length) windows = [defaultWindow()];
+    mode = fromURL.length ? 'custom' : R.store.get('fcMode', 'days') === 'custom' ? 'custom' : 'days';
+    dayIdx = urlDay != null && urlDay >= 0 && urlDay < NDAYS ? urlDay : R.nowHour() >= 21 ? 1 : 0;
     renderEditor();
+    renderDays();
+    R.$('#fc-days').addEventListener('click', e => {
+      const b = e.target.closest('[data-day],[data-custom]'); if (!b) return;
+      if (b.dataset.custom != null) mode = 'custom'; else { mode = 'days'; dayIdx = +b.dataset.day; }
+      R.store.set('fcMode', mode);
+      renderDays(); renderResults(); R.syncURL();
+      if (mode === 'custom') R.$('#win-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     R.$('#add-win').addEventListener('click', () => {
       const lastW = windows[windows.length - 1];
       const d = lastW ? R.addDays(lastW.date, 1) : R.todayStr();
@@ -32,18 +53,37 @@
     });
     R.$('#fc-refresh').addEventListener('click', () => load(true));
     R.$('#fc-out').addEventListener('click', e => {
+      const nd = e.target.closest('[data-next]');
+      if (nd) { dayIdx = Math.min(NDAYS - 1, +nd.dataset.next); renderDays(); renderResults(); R.syncURL(); R.$('#fc-days').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       const sh = e.target.closest('[data-shift]');
       if (sh) { const w = windows[+sh.dataset.shift]; if (w) { const len = w.to - w.from; w.from = +sh.dataset.f; w.to = w.from + len; changed(); R.toast('החלון הועבר ל-' + R.hh(w.from) + '–' + R.hh(w.to)); } return; }
       const wb = e.target.closest('[data-watch]');
-      if (wb) { const w = windows[+wb.dataset.watch]; if (w && R.watch) R.watch.toggle(w).then(() => renderResults()); return; }
+      if (wb) { const w = shownWindows()[+wb.dataset.watch]; if (w && R.watch) R.watch.toggle(w).then(() => renderResults()); return; }
       const o = e.target.closest('[data-btopen]');
-      if (o) { const w = windows[+o.dataset.btopen]; if (w) R.backtest.open(w.date, w.from, w.to); return; }
+      if (o) { const w = shownWindows()[+o.dataset.btopen]; if (w) R.backtest.open(w.date, w.from, w.to); return; }
       const b = e.target.closest('[data-hview]'); if (!b) return;
       hView = b.dataset.hview; renderResults();
+    });
+    R.$('#fc-out').addEventListener('keydown', e => {
+      const nd = e.target.closest && e.target.closest('[data-next]');
+      if (nd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); nd.click(); }
     });
     R.onLoc(() => { if (R.currentTab === 'forecast') load(); else loadedFor = null; });
     pruneTrend();
   };
+
+  function renderDays() {
+    const chips = Array.from({ length: NDAYS }, (_, i) => {
+      const on = mode === 'days' && i === dayIdx;
+      return `<button type="button" class="chip${on ? ' on' : ''}" data-day="${i}" aria-pressed="${on}">${R.esc(R.dayLabel(R.addDays(R.todayStr(), i)).split(' · ')[0])}</button>`;
+    }).join('') + `<button type="button" class="chip${mode === 'custom' ? ' on' : ''}" data-custom aria-pressed="${mode === 'custom'}">+ שעות משלי</button>`;
+    R.$('#fc-days').innerHTML = chips;
+    R.$('#win-card').hidden = mode !== 'custom';
+  }
+  /** For the address bar: the user's windows, or the day shown when it isn't today. */
+  F.urlParams = () => mode === 'custom'
+    ? { w: windows.map(w => `${w.date}_${w.from}_${w.to}`).join(',') }
+    : dayIdx ? { day: String(dayIdx) } : {};
 
   /* ---------- what changed since the user last looked ----------
    * Each forecast the user sees is kept in this browser (per place and window, at most one every 3 hours), and
@@ -91,7 +131,7 @@
       `<button type="button" class="btn ghost sm" data-shift="${wi}" data-f="${best.f}">להעביר את החלון לשם</button></div>`;
   }
   F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey()) load(); else renderResults(); };
-  F.getWindows = () => windows;
+  F.getWindows = () => shownWindows();
   F.rerender = () => { if (data) renderResults(); };
   const modelsKey = () => R.activeModels().map(m => m.id).join(',');
 
@@ -227,19 +267,44 @@
     try { localStorage.setItem(HOURLY_KEY, willOpen ? '1' : '0'); } catch (err) { /* private mode: just not remembered */ }
   });
 
+  /** One plain sentence for a window: how wet (from the median of the models), how spread out, the wettest
+   *  stretch, hedged by how many models agree. `md` is the median per hour. */
+  function summary(md, wet, n, w) {
+    if (!n) return 'אין נתונים';
+    const lvl = R.watch ? R.watch.level(wet, n) : (wet ? 4 : 0);
+    const vals = md.filter(x => x != null), wetH = vals.filter(x => x >= 0.05).length;
+    if (lvl === 0) return wetH ? 'יבש, לכל היותר טפטוף' : 'יבש';
+    if (lvl === 1) return 'כנראה יבש';
+    if (!wetH) return 'לא ודאי: רק חלק מהמודלים צופים גשם';
+    const kind = R.iLabel(Math.max(...vals)), ratio = wetH / vals.length, len = w.to - w.from;
+    let txt = (lvl === 2 ? 'אולי ' : lvl === 3 ? 'כנראה ' : '') + kind;
+    if (len > 2) txt += ratio >= 0.75 ? ' לאורך רוב השעות' : ratio >= 0.35 ? ' לסירוגין' : ' בחלק מהשעות';
+    if (len >= 5 && wetH > 1) {
+      let bi = 0, bs = -1;
+      for (let i = 0; i + 3 <= md.length; i++) { const t = (md[i] || 0) + (md[i + 1] || 0) + (md[i + 2] || 0); if (t > bs) { bs = t; bi = i; } }
+      txt += `, הכי רטוב בשעות ${R.range(w.from + bi, w.from + bi + 3)}`;
+    }
+    return txt;
+  }
+
   function renderResults() {
     const out = R.$('#fc-out');
     R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
+    R.$('#fc-refresh').title = data ? 'רענון (עודכן ' + data.at + ')' : 'רענון';
     if (!data) return;
     const ms = R.activeModels();
     // Keep the hourly sections the user opened open across re-renders.
     // Hourly detail: open by default; closing it is remembered. A card already on screen keeps its own state.
-    const shown = new Map(Array.from(out.querySelectorAll('.wcard')).map(c => [+c.dataset.wi, !!c.querySelector('details.hourly[open]')]));
-    const isOpen = wi => shown.has(wi) ? shown.get(wi) : hourlyPref();
+    const cardKey = w => w.date + '_' + w.from + '_' + w.to;
+    const shown = new Map(Array.from(out.querySelectorAll('.wcard[data-k]')).map(c => [c.dataset.k, !!c.querySelector('details.hourly[open]')]));
+    const why = new Set(Array.from(out.querySelectorAll('.wcard[data-k] details.why[open]')).map(d => d.closest('.wcard').dataset.k));
+    const isOpen = w => shown.has(cardKey(w)) ? shown.get(cardKey(w)) : hourlyPref();
+    const list = shownWindows();
     const tcharts = [];
     const skill = R.store.get('skill:' + R.locKey(R.state.loc), null);
     const thr = R.settings.threshold;
-    out.innerHTML = windows.map((w, wi) => {
+    out.innerHTML = list.map((w, wi) => {
+      const compact = mode === 'days' && wi === 1;
       const rows = ms.map(m => {
         const j = data.models[m.id];
         const ser = j && !j._error ? R.series(j, 'precipitation', m.id) : null;
@@ -264,7 +329,23 @@
       const moved = r => { const b = base && base.t[r.m.id]; if (b == null || r.total == null || Math.abs(r.total - b) < 0.3) return '';
         return `<div class="mtrend ${r.total > b ? 'up' : 'down'}" title="לפני ${agoText(data.ts - base.at)}: ${R.fmtMM(b)} מ״מ">${r.total > b ? '▲' : '▼'} מ-${R.fmtMM(b)}</div>`; };
       const anyMoved = rows.some(r => moved(r));
-      if (R.watch) R.watch.seen(w, R.state.loc, wet, avail.length);
+      if (R.watch && !w.today) R.watch.seen(w, R.state.loc, wet, avail.length);
+      // Median of the models for each hour: what the summary sentence and the short card describe.
+      const md = rows[0].vals.map((_, i) => R.median(avail.map(r => r.vals[i])));
+      const label = w.today ? 'היום · מעכשיו עד חצות' : mode === 'days' ? `${R.dayLabel(w.date)} · כל היום` : `${R.dayLabel(w.date)} · ${R.range(w.from, w.to)}`;
+      const sent = summary(md, wet, avail.length, w);
+      const dots = `<span class="dots" aria-hidden="true">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</span>`;
+      const medTot = avail.length ? R.median(avail.map(r => r.total)) : null;
+      if (compact) {
+        return `
+      <article class="card wcard compact" data-k="${cardKey(w)}" data-next="${dayIdx + 1}" role="button" tabindex="0" aria-label="הצגת ${R.esc(R.dayLabel(w.date))} במלואו">
+        <div class="cp-head"><span class="muted">${label}</span><span class="muted" aria-hidden="true">‹</span></div>
+        <div class="cp-sum">${sent}</div>
+        <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}</span></div>
+        <div class="cp-strip">${md.map((x, i) => `<i class="${R.iClass(x)}" title="${R.hh(w.from + i)} · ${R.fmtMM(x)} מ״מ"></i>`).join('')}</div>
+        <div class="ticks cp-ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div>
+      </article>`;
+      }
       // History from the statistics tab (if computed for this place), for the same lead as this window:
       // a window 3 days away uses how the models did 3 days ahead. Older saved results lack per-lead data.
       const lead = Math.min(7, Math.max(0, R.daysBetween(R.todayStr(), w.date)));
@@ -298,7 +379,7 @@
             (peak >= 0.05 ? `<span class="pill ${R.iClass(peak)}"><small>שיא: </small>${R.iLabel(peak)}</span>` : '') +
             (cv.length ? `<span>הסתברות גשם עד <b>${Math.round(Math.max(...cv))}%</b></span>` : '') +
             (tv.length ? `<span>טמפ׳ <b dir="ltr">${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b></span>` : '')) +
-          `<span class="muted small imsnote">לא נכלל בספירה. הדיוק שלו מוצג בלשונית ״מי מדויק?״ (נאסף מדצמבר 2026). מקור: השירות המטאורולוגי</span></div>`;
+          `<span class="muted small imsnote">לא נכלל בספירה. הדיוק שלו מוצג בלשונית ״דיוק״ (נאסף מדצמבר 2026). מקור: השירות המטאורולוגי</span></div>`;
       }
       // IMS warnings for this place whose validity overlaps the window. A red flood warning says more than
       // five grid models that smooth showers out, so it goes above the model cards.
@@ -326,7 +407,7 @@
           (gpeak >= 0.05 ? `<span class="pill ${R.iClass(gpeak)}" title="השעה הגשומה ביותר: ${R.fmtMM(gpeak)} מ״מ"><small>שיא: </small>${R.iLabel(gpeak)}</span>` : '') +
           `<span class="muted small imsnote">סכום לשעה מלאה, מתעדכן כל 20 דקות. מקור: השירות המטאורולוגי</span></div>`;
       }
-      let ctxLine = '';
+      let ctxLine = '', ctxGust = null;
       if (data.ctx) {
         const tv = R.windowVals(R.series(data.ctx, 'temperature_2m', ''), w.date, w.from, w.to).filter(x => x != null);
         const gv = R.windowVals(R.series(data.ctx, 'wind_gusts_10m', ''), w.date, w.from, w.to).filter(x => x != null);
@@ -334,13 +415,14 @@
         if (tR) parts.push(`טמפ׳ <b dir="ltr">${span(tR)}</b>`);
         else if (tv.length) parts.push(`טמפ׳ <b dir="ltr">${span([Math.min(...tv), Math.max(...tv)])}</b>`);
         if (aR) parts.push(`מורגש <b dir="ltr">${span(aR)}</b>`);
+        if (gv.length) ctxGust = Math.round(Math.max(...gv));
         if (gv.length) parts.push(`משבי רוח עד <b>${Math.round(Math.max(...gv))}</b> קמ״ש`);
         ctxLine = parts.map(p => `<span>${p}</span>`).join('');
       }
 
       const cards = rows.map(r => `
         <div class="mcard ${r.total != null && r.total >= thr ? 'wet' : ''}">
-          <div class="mname">${best.includes(r.m.id) ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
+          <div class="mname">${best.includes(r.m.id) ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית דיוק">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
           <div class="mcode">${R.esc(r.m.code)}</div>
           <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
           ${moved(r)}
@@ -375,32 +457,50 @@
         Array.from({ length: 24 }, (_, h) => { const x = r.ser ? r.ser.get(w.date, h) : null; const inW = h >= w.from && h < w.to;
           return `<i class="${R.iClass(x)}${inW ? ' inw' : ''}" title="${R.hh(h)} · ${R.fmtMM(x)} מ״מ"></i>`; }).join('')}</div></div>`).join('');
 
-      return `
-      <article class="card wcard" data-wi="${wi}">
-        <header class="wc-head">
-          <div><h3>${R.esc(R.dayLabel(w.date))} · ${R.range(w.from, w.to)}</h3>
-          <p class="muted">${hours} שעות · סה״כ גשם לחלון במ״מ${hours > 1 ? ', בכמה מהשעות יורד, וכמה בממוצע בשעה שיורד בה' : ''}</p></div>
-          <div class="verdict ${v.cls}">${v.t}</div>
-        </header>
-        <div class="agree">
-          <div class="dots">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</div>
-          <span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם (≥${thr} מ״מ)${calib}</span>
+      // Since the last visit: the median total of the models, when it moved by half a millimetre or more.
+      let since = '';
+      if (base && medTot != null) {
+        const bt = R.median(avail.map(r => base.t[r.m.id]).filter(x => x != null));
+        if (bt != null && Math.abs(medTot - bt) >= 0.5) since = ` · <span class="mtrend ${medTot > bt ? 'up' : 'down'}">${medTot > bt ? '▲ יותר' : '▼ פחות'} גשם מלפני ${agoText(data.ts - base.at)} (${R.fmtMM(bt)} מ״מ)</span>`;
+      }
+      const tLine = [tR ? `<b dir="ltr">${span(tR)}</b>` : '', ctxGust != null ? `משבים עד <b>${ctxGust}</b> קמ״ש` : ''].filter(Boolean).join('<span class="sep">·</span>');
+      // Hour by hour, one square per model, then the median and the temperature.
+      const grid = `<div class="hgrid" style="--n:${rows.length}">
+          <div class="hr hh"><span></span>${rows.map(r => `<span title="${R.esc(r.m.he)}">${R.esc(r.m.code.replace(/^ECMWF.*/, 'EC').replace(/^ARPEGE.*/, 'ARP'))}</span>`).join('')}<span>חציון</span><span>טמפ׳</span></div>
+          ${md.map((m, i) => `<div class="hr"><b>${R.hh(w.from + i)}</b>${rows.map(r => { const x = r.vals[i]; return `<i class="${R.iClass(x)}" title="${R.esc(r.m.he)} · ${R.fmtMM(x)} מ״מ"></i>`; }).join('')}<span class="hmed">${m == null ? '–' : `<b>${R.fmtMM(m)}</b> <small>${m >= 0.05 ? R.iLabel(m) : ''}</small>`}</span><span class="muted">${R.fmtT(medT[i])}</span></div>`).join('')}
         </div>
+        <div class="hlegend muted"><span><i class="i0"></i>יבש</span><span><i class="i1"></i>טפטוף</span><span><i class="i2"></i>גשם קל</span><span><i class="i3"></i>גשם</span><span><i class="i4"></i>חזק</span><span>מ״מ לשעה</span></div>`;
+      const acts = [
+        R.watch && !w.today ? (on => `<button type="button" class="btn ghost sm${on ? ' on' : ''}" data-watch="${wi}" aria-pressed="${on}">${on ? '🔔 מתריע על שינוי' : '🔕 התראה אם התחזית משתנה'}</button>`)(R.watch.has(w, R.state.loc)) : '',
+        w.date <= R.addDays(R.todayStr(), 1) ? `<button type="button" class="btn ghost sm" data-btopen="${wi}">מה חזו לפני כן? ←</button>` : ''
+      ].join('');
+
+      return `
+      <article class="card wcard" data-wi="${wi}" data-k="${cardKey(w)}">
+        <header class="wc-head">
+          <p class="muted wc-label">${label}</p>
+          <h3 class="wc-sum ${v.cls}">${sent}</h3>
+        </header>
+        <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}${calib}${since}</span></div>
+        ${tLine ? `<div class="tline">${tLine}</div>` : ''}
         ${warnBox}
-        <div class="mgrid" style="--n:${rows.length <= 5 ? rows.length : Math.ceil(rows.length / 2)}">${cards}</div>
-        ${anyMoved ? `<p class="muted small starnote">▲▼ לעומת התחזית שראיתם כאן לפני ${agoText(data.ts - base.at)}.</p>` : ''}
-        ${starNote}
-        ${bestSlot(w, wi, rows, wet, avail, thr)}
-        ${imsLine}${gaugeLine}
-        ${ensBlock(ens)}
-        ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
-        <div class="ctx wacts">${R.watch ? (on => `<button type="button" class="btn ghost sm${on ? ' on' : ''}" data-watch="${wi}" aria-pressed="${on}">${on ? '🔔 מתריע על שינוי' : '🔕 התראה אם התחזית משתנה'}</button>`)(R.watch.has(w, R.state.loc)) : ''}${w.date <= R.addDays(R.todayStr(), 1) ? `<button type="button" class="btn ghost sm" data-btopen="${wi}">מה חזו לחלון הזה לפני כן? ←</button>` : ''}</div>
-        <details class="hourly"${isOpen(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
-          <div class="hview">${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
+        ${mode === 'custom' ? bestSlot(w, wi, rows, wet, avail, thr) : ''}
+        <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">כל משבצת = מודל אחד</span></summary>
+          ${grid}
+        </details>
+        <details class="why"${why.has(cardKey(w)) ? ' open' : ''}><summary>למה? כל מודל, אנסמבל, השמ״מ ומד הגשם</summary>
+          <div class="mgrid" style="--n:${rows.length <= 5 ? rows.length : Math.ceil(rows.length / 2)}">${cards}</div>
+          ${anyMoved ? `<p class="muted small starnote">▲▼ לעומת התחזית שראיתם כאן לפני ${agoText(data.ts - base.at)}.</p>` : ''}
+          ${starNote}
+          ${imsLine}${gaugeLine}
+          ${ensBlock(ens)}
+          ${aR ? `<div class="ctx"><span>טמפ׳ מורגשת <b dir="ltr">${span(aR)}</b></span></div>` : ''}
+          <div class="hview htitle"><b>כל המספרים</b>${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
           ${hView !== 'rain' && hours > 1 ? `<div class="hview">${R.legend(ms.map(m => ({ name: m.code, color: m.color })))}</div><div class="chartbox tchart" data-wi="${wi}" style="margin:0 12px 6px"></div>` : ''}
           <div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${hoursHead}</tr></thead><tbody>${body}</tbody></table></div>
-          ${hView === 'rain' ? `<div class="strip"><p class="strip-t">כל היום (החלון שלכם מסומן)</p><div class="srow"><span></span><div class="ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>${strip}</div>` : `<div class="hview">${tNote}</div>`}
+          ${hView === 'rain' && mode === 'custom' ? `<div class="strip"><p class="strip-t">כל היום (החלון שלכם מסומן)</p><div class="srow"><span></span><div class="ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>${strip}</div>` : hView === 'rain' ? '' : `<div class="hview">${tNote}</div>`}
         </details>
+        ${acts ? `<div class="ctx wacts">${acts}</div>` : ''}
       </article>`;
     }).join('');
     tcharts.forEach(c => R.lineChart(out.querySelector(`.tchart[data-wi="${c.wi}"]`), { x: c.x, series: c.series, yAuto: true, yFmt: v => Math.round(v) + '°' }));
