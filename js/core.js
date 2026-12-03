@@ -47,9 +47,14 @@ window.R = window.R || {};
   R.modelById = id => R.CORE_MODELS.concat(R.EXTRA_MODELS).find(m => m.id === id);
 
   /* ---------- dates (all in Israel local time) ---------- */
-  R.todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  R.nowHour = () => +new Intl.DateTimeFormat('en-GB', { timeZone: R.TZ, hour: '2-digit', hour12: false }).format(new Date()) % 24;
-  R.nowTime = () => new Intl.DateTimeFormat('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+  // Formatters are built once: creating one costs far more than using it, and some are used per hour of data.
+  const DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const HOUR_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: R.TZ, hour: '2-digit', hour12: false });
+  const TIME_FMT = new Intl.DateTimeFormat('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+  const PARTS_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+  R.todayStr = () => DAY_FMT.format(new Date());
+  R.nowHour = () => +HOUR_FMT.format(new Date()) % 24;
+  R.nowTime = () => TIME_FMT.format(new Date());
   const parse = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
   R.addDays = (s, n) => new Date(parse(s) + n * 864e5).toISOString().slice(0, 10);
   R.daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
@@ -154,7 +159,7 @@ window.R = window.R || {};
     for (const off of [2, 3]) {
       const t = new Date(Date.UTC(y, m - 1, d, h - off - 1));
       const end = new Date(t.getTime() + 36e5);
-      const p = new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(end);
+      const p = PARTS_FMT.formatToParts(end);
       const g = k => p.find(x => x.type === k).value;
       if (`${g('year')}-${g('month')}-${g('day')}` === R.addDays(date, Math.floor(h / 24)) && +g('hour') === h % 24) return t.toISOString().slice(0, 13);
     }
@@ -201,7 +206,7 @@ window.R = window.R || {};
         if (!n || n.km > 15) return null;
         const j = await R.fetchJSON(IMS_BASE + 'fc/' + n.s.lid + '.json', { ttl: 30 * 60e3 });
         const at = new Map(j.time.map((t, i) => [t, i]));
-        const mk = arr => ({ get: (date, h) => { const i = at.get(R.hourKey(h >= 24 ? R.addDays(date, 1) : date, h % 24)); return i == null ? null : arr[i]; } });
+        const mk = arr => ({ get: (date, h) => { const i = at.get(R.hourKey(h >= 24 ? R.addDays(date, 1) : date, h % 24)); return i == null || !arr ? null : arr[i]; } });
         return { place: n.s, km: n.km, issued: j.issued, ser: { rain: mk(j.rain), temp: mk(j.temp), chance: mk(j.chance) } };
       } catch (e) { return null; }
     }

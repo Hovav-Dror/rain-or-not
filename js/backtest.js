@@ -49,7 +49,7 @@
       if (t) { tView = t.dataset.tview; mark('[data-tview]', tView); renderTemp(); }
       if (h) { hView = h.dataset.bhview; mark('[data-bhview]', hView); renderHourly(R.$('#bt-lead').value); }
     });
-    R.onLoc(() => { R.$('#bt-out').innerHTML = ''; last = null; });
+    R.onLoc(() => { runId++; R.$('#bt-out').innerHTML = ''; last = null; });  // a check still loading is for the old place
   };
   function fixHours(which) {
     const f = R.$('#bt-from'), t = R.$('#bt-to');
@@ -77,6 +77,7 @@
     out.innerHTML = R.loading('מושך את התחזיות שפורסמו לפני ' + R.fullDate(date) + '…');
     R.$('#bt-date').max = R.addDays(R.todayStr(), 1);  // the page may have stayed open past midnight
     try {
+      const subP = subDay(loc, ms, date, from, to);  // independent of the requests below, so it loads alongside them
       const [prev, live, truthJ, gauge] = await Promise.all([
         R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, srcId(m, date), date, lastDay, MAX_LEAD, VARS), { ttl: 36e5 })])),
         // Window not over: the latest forecast comes from the live API, exactly as the forecast tab fetches it
@@ -111,7 +112,7 @@
           if (vals.some(v => v != null)) fc[m.id][0] = { vals, total: R.sumVals(vals, true).total, tvals: lat('temperature_2m'), avals: lat('apparent_temperature') };
         }
       });
-      const fcH = await subDay(loc, ms, date, from, to);
+      const fcH = await subP;
       if (me !== runId) return;
       const tj = truthJ && !truthJ._error ? truthJ : null;
       const tvals = R.windowVals(tj ? R.series(tj, 'temperature_2m', truthId) : null, date, from, to);
@@ -195,11 +196,12 @@
 
     // "Locked in" lead: the earliest lead from which the model stayed correct all the way to the event.
     const summary = ms.map(m => {
-      let lock = -1, noOlder = false;
+      let lock = -1, noOlder = false, gap = false;
       for (let L = 0; L <= MAX_LEAD; L++) {
         if (fc[m.id][L].stale) continue;  // unknown run: neither right nor wrong
         const r = ok(fc[m.id][L].total);
         if (r === true) { lock = L; continue; }
+        gap = r === null;  // no forecast at this lead, as opposed to a wrong one
         // Stopped because the model's range ends here (no older runs), not because it was wrong.
         noOlder = r === null && truth.total != null && fc[m.id].slice(L).every(x => x.total == null);
         break;
@@ -209,11 +211,11 @@
       const mae = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : null;
       // A model that was right in every run it has ranks with those right all week.
       const rank = noOlder && lock >= 0 ? MAX_LEAD : lock;
-      return { m, lock, noOlder, rank, avail, mae };
+      return { m, lock, noOlder, gap, rank, avail, mae };
     }).sort((a, b) => b.rank - a.rank || b.lock - a.lock || (a.mae ?? 99) - (b.mae ?? 99));
 
     const lockTxt = s => s.avail === 0 ? 'אין נתונים לתאריך הזה' :
-      s.lock < 0 ? 'טעה גם בתחזית של אותו יום' :
+      s.lock < 0 ? (s.gap ? 'אין לו תחזית מלאה מאותו יום' : 'טעה גם בתחזית של אותו יום') :
       s.noOlder ? `צדק בכל הריצות שיש לו (טווח המודל מגיע רק עד ${R.leadLabel(s.lock)})` :
       s.lock === 0 ? 'צדק רק בתחזית של אותו יום' :
       `צדק כבר ${R.leadLabel(s.lock)}${s.lock === MAX_LEAD ? ' (ואולי קודם)' : ''} ולא שינה דעה`;

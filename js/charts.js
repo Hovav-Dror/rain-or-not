@@ -27,6 +27,7 @@
       const iw = W - m.l - m.r, ih = H - m.t - m.b;
       const all = opts.series.flatMap(s => s.values).filter(v => v != null);
       if (opts.ref && opts.ref.value != null) all.push(opts.ref.value);
+      if (!all.length) { svg.innerHTML = ''; return; }  // nothing to draw (and Math.min() of nothing is Infinity)
       let yMin = 0, yMax;
       if (opts.yAuto) {
         // Temperature-style axis: whole-degree range around the data, at least 4 units tall.

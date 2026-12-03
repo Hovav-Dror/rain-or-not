@@ -7,6 +7,7 @@
   const WINTER_PERIODS = ['season', 'season2', 'all'];
   const isWinter = d => { const mo = +d.slice(5, 7); return mo >= 10 || mo <= 4; }; // rainy season: Oct–Apr
   let res = null, lead = 1, metric = 'cont';
+  let runId = 0;  // a newer run, or a change of place, makes an older run that is still loading drop its result
 
   const METRICS = {
     cont: { he: 'צדק בימי מחלוקת', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' },
@@ -35,7 +36,7 @@
       if (day && res) R.backtest.open(day.dataset.day, res.from, res.to);
     });
     R.$('#st-out').addEventListener('change', e => { if (e.target.id === 'st-metric') { metric = e.target.value; render(); } });
-    R.onLoc(() => { R.$('#st-out').innerHTML = ''; res = null; });
+    R.onLoc(() => { runId++; R.$('#st-out').innerHTML = ''; res = null; });
   };
 
   function syncPeriod() {
@@ -58,6 +59,7 @@
   }
 
   async function run() {
+    const me = ++runId;
     const out = R.$('#st-out');
     const start = R.$('#st-start').value, end = R.$('#st-end').value;
     const from = +R.$('#st-from-h').value, to = +R.$('#st-to-h').value;
@@ -74,7 +76,8 @@
         R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 }),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
       ]);
-      const args = { start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge };
+      if (me !== runId) return;
+      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -82,7 +85,7 @@
       saveSkill();
       render();
     } catch (e) {
-      out.innerHTML = R.errorBox('שגיאה: ' + e.message);
+      if (me === runId) out.innerHTML = R.errorBox('שגיאה: ' + e.message);
     }
   }
 
@@ -113,7 +116,8 @@
     });
     const byLead = [];
     for (let L = 0; L <= MAX_LEAD; L++) {
-      const st = {}; ms.forEach(m => { st[m.id] = blank(); }); st.majority = blank();
+      const st = {}; ms.forEach(m => { st[m.id] = blank(); });
+      st.majority = Object.assign(blank(), { vote: true });  // a yes/no vote with no amount, so no error in mm
       // Calibrate over the models that have data at this lead (some, e.g. ARPEGE, don't reach 4+ days).
       const calMs = ms.filter(m => F[m.id][L].some(v => v != null));
       const calib = Array.from({ length: calMs.length + 1 }, () => [0, 0]);
@@ -137,7 +141,7 @@
           if (w && tw) s.hit++; else if (!w && tw) s.miss++; else if (w && !tw) s.fa++; else s.cn++;
           if (isSplit) { s.contN++; if (w === tw) s.contOK++; }
           if (!trivial) { s.ntN++; if (w === tw) s.ntOK++; }
-          if (tw || w) { s.aeSum += Math.abs(v - t); s.aeN++; }
+          if ((tw || w) && !s.vote) { s.aeSum += Math.abs(v - t); s.aeN++; }
         };
         ms.forEach((m, k) => { if (vals[k] != null) score(st[m.id], vals[k]); });
         score(st.majority, yes.length * 2 > av.length ? thr : 0); // majority vote as a pseudo-model
@@ -168,7 +172,7 @@
       const l = leader(B, res.ms);
       return { best: l && l.ids.length ? l.ids : null, calib: B.calib, nModels: B.calMs.length };
     });
-    R.store.set('skill:' + R.locKey(R.state.loc), {
+    R.store.set('skill:' + R.locKey(res.args.loc), {
       v: 2, byLead, calib: L1.calib, nModels: L1.calMs.length,
       period: [res.start, res.end], thr: res.thr, hours: [res.from, res.to]
     });

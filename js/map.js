@@ -60,26 +60,36 @@
     });
     R.$('#tab-map').addEventListener('input', e => { if (e.target.id === 'map-slider') { stop(); start = clamp(+e.target.value); update(); } });
     window.addEventListener('resize', () => { if (R.currentTab === 'map' && data) draw(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && R.currentTab === 'map') M.show(); });
     R.onLoc(() => { if (R.currentTab === 'map' && data) draw(); });
   };
 
+  /* The grid is rebuilt every 3 hours and the gauges every 20 minutes, while an installed app can stay open for
+     days, so the files are fetched again once they are older than FRESH. The old maps stay on screen meanwhile. */
+  const FRESH = 15 * 60e3;
   M.show = async function () {
-    if (data) { render(); return; }
     const out = R.$('#map-out');
-    out.innerHTML = R.loading('טוען מפות גשם…');
-    loading = loading || Promise.all([
-      Promise.all(R.CORE_MODELS.map(m => R.fetchJSON(BASE + m.id + '.json', { ttl: 30 * 60e3 }).then(j => [m, j]).catch(() => [m, null]))),
-      R.fetchJSON(BASE + 'gauges.json', { ttl: 10 * 60e3 }).catch(() => null)]);
-    const [res, g] = await loading; loading = null;
+    if (data) render();
+    if ((data && Date.now() - data.at < FRESH) || loading) return;
+    if (!data) out.innerHTML = R.loading('טוען מפות גשם…');
+    loading = Promise.all([
+      Promise.all(R.CORE_MODELS.map(m => R.fetchJSON(BASE + m.id + '.json', { ttl: FRESH }).then(j => [m, j]).catch(() => [m, null]))),
+      R.fetchJSON(BASE + 'gauges.json', { ttl: FRESH }).catch(() => null)]);
+    let res, g;
+    try { [res, g] = await loading; } finally { loading = null; }
     const ok = res.filter(([, j]) => j);
-    if (!ok.length) { out.innerHTML = R.errorBox('מפות הגשם זמינות רק באתר numbersguys.com/weather.'); return; }
+    if (!ok.length) { if (!data) out.innerHTML = R.errorBox('מפות הגשם זמינות רק באתר numbersguys.com/weather.'); return; }
+    // Keep the hours the user was looking at, unless that was "now", which has moved on.
+    const keep = data && when() !== 'now' ? data.t0 + start : null;
     ok.forEach(([, j]) => { if (j.enc === 'rle10' && !j._dec) { j.p = j.p.map(unrle); j._dec = true; } });
     const t0 = Math.min(...ok.map(([, j]) => hours(j.time0)));
-    data = { t0, models: ok.map(([m, j]) => ({ m, j, off: hours(j.time0) - t0, n: j.p[0].length })), issued: ok[0][1].issued };
+    data = { t0, at: Date.now(), models: ok.map(([m, j]) => ({ m, j, off: hours(j.time0) - t0, n: j.p[0].length })), issued: ok[0][1].issued };
     data.max = Math.max(...data.models.map(x => x.off + x.n)) - 1;   // last hour index with a value
     gauges = g && g.st && g.st.length ? { off: hours(g.time0) - t0, st: g.st } : null;
-    start = clamp(nowIdx());
-    render();
+    // A remembered single map is a position in the list, which is shorter when a model's file failed to load.
+    if (!views().some(([k]) => k === view)) view = window.innerWidth < 700 ? 'median' : 'all';
+    start = clamp(keep != null ? keep - t0 : nowIdx());
+    if (R.currentTab === 'map') render();
   };
 
   /* server/grid-collect.py compacts each series: n >= 0 -> n tenths of a mm; -k -> k dry hours; null -> no value */
