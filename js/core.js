@@ -172,12 +172,14 @@ window.R = window.R || {};
         const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
         const t0 = Date.parse(j.start + ':00:00Z');
         // Rain is the hour's total, so the hour h..h+1 is the one ending at h+1; temperature is read at h.
-        const mk = (arr, end = 0) => ({ get: (date, h) => {
+        // Values below min are IMS error codes (-9999) kept by older collector runs. Rain can't be negative,
+        // but temperatures below zero are real, so only the error code is dropped there.
+        const mk = (arr, end, min) => ({ get: (date, h) => {
           const k = arr && utcHourEnding(date, h + end); if (!k) return null;
           const v = arr[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
-          return v == null || v < 0 ? null : v;  // negative: an IMS error code (-9999) kept by older collector runs
+          return v == null || v < min ? null : v;
         } });
-        return { st: n.s, km: n.km, ser: mk(j.rain, 1), tser: mk(j.temp), fser: mk(j.feel) };
+        return { st: n.s, km: n.km, ser: mk(j.rain, 1, 0), tser: mk(j.temp, 0, -90), fser: mk(j.feel, 0, -90) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
     },
     /** IMS warnings for the warning region of the nearest IMS town within 15 km: [{color, type, he, from, to}]

@@ -58,5 +58,13 @@ test('ensemble members, previous runs, probability and gusts follow the rain con
   // temperature at local 09:00 is the reading at the end of UTC hour 06 (index 6), as before the fix
   assert.strictEqual(g.tser.get('2026-12-01', 9), 106);
   console.log('ok - IMS gauge: 8 mm window, 23-24 rain, temperature unchanged');
-  console.log(`\n${ok + 1} passed`);
+  // IMS error code -9999 is missing data; a real frost of -2°C is not
+  rainArr[10] = -9999; tempArr[10] = -2; tempArr[11] = -9999;  // UTC 10 = local 12
+  const g2 = await R.ims.gauge({ lat: 32, lon: 34.8 });
+  assert.strictEqual(g2.ser.get('2026-12-01', 12), null);
+  assert.strictEqual(g2.tser.get('2026-12-01', 13), -2);
+  assert.strictEqual(g2.fser.get('2026-12-01', 13), -2);
+  assert.strictEqual(g2.tser.get('2026-12-01', 14), null);
+  console.log('ok - IMS gauge: -9999 is missing, -2°C stays');
+  console.log(`\n${ok + 2} passed`);
 })().catch(e => { console.error('FAIL', e); process.exit(1); });
