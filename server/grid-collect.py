@@ -2,7 +2,7 @@
 """Rain grid over Israel for the site's map tab. Runs from cron on the server every 3 hours.
 
 One Open-Meteo request per model for a 0.25-degree grid (17 x 9 points, 29.5-33.5 N, 34-36 E; about the
-resolution of the global models), hourly precipitation for 7 days. Browsers then load one small file per
+resolution of the global models), hourly precipitation from 48 hours ago to 7 days ahead. Browsers then load one small file per
 model instead of asking Open-Meteo for every point themselves.
 
 Writes DATA/public/grid/<model>.json (served at /weather/ims/grid/):
@@ -11,8 +11,11 @@ Writes DATA/public/grid/<model>.json (served at /weather/ims/grid/):
 Each point is its hourly series, compacted because most hours are dry (nginx doesn't gzip JSON here):
   n >= 0 -> one hour of n tenths of a mm;  -k -> k dry hours;  null -> no value.
 Precipitation at hour T is the total for the hour ending at T (Open-Meteo's convention).
+Past hours (past_days) are what Open-Meteo kept from earlier runs: each hour from the run nearest to it, so the
+map's "what fell" is the models' first hours, at the same resolution as the forecast.
 Data: Open-Meteo (CC BY 4.0). Python 3 standard library only.
 """
+from zoneinfo import ZoneInfo
 import datetime as dt, json, os, sys, time, urllib.parse, urllib.request
 
 DATA = os.environ.get('IMS_DATA', '/srv/static/weather-data')
@@ -55,14 +58,15 @@ def main():
     issued = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
     for m in MODELS:
         q = {'latitude': ','.join(str(a) for a, _ in pts), 'longitude': ','.join(str(b) for _, b in pts),
-             'hourly': 'precipitation', 'models': m, 'forecast_days': 7, 'past_days': 1, 'timezone': 'Asia/Jerusalem'}
+             'hourly': 'precipitation', 'models': m, 'forecast_days': 7, 'past_days': 3, 'timezone': 'Asia/Jerusalem'}
         try:
             res = get('https://api.open-meteo.com/v1/forecast?' + urllib.parse.urlencode(q))
         except Exception as e:
             print('skip', m, e, file=sys.stderr); continue
         times = res[0]['hourly']['time']
-        # Drop the hours before yesterday 18:00, so the slider starts shortly before now.
-        start = next((i for i, t in enumerate(times) if t >= (dt.date.today() - dt.timedelta(days=1)).isoformat() + 'T18:00'), 0)
+        # Keep the last 48 hours, so the slider runs from two days ago into the forecast.
+        since = (dt.datetime.now(ZoneInfo('Asia/Jerusalem')) - dt.timedelta(hours=48)).strftime('%Y-%m-%dT%H:00')
+        start = next((i for i, t in enumerate(times) if t >= since), 0)
         p = [[None if v is None else round(v, 1) for v in r['hourly']['precipitation'][start:]] for r in res]
         while p and all(row and row[-1] is None for row in p):  # trailing hours beyond the model's range
             for row in p: row.pop()

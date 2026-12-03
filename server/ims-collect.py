@@ -24,6 +24,9 @@ Writes into DATA (default /srv/static/weather-data):
                               arrived); temp and feel (apparent temperature) at the end of that hour
   public/fc/index.json        forecast places [{lid, name, lat, lon}] and the time of the last run
   public/fc/<lid>.json        {"issued", "time": [local "YYYY-MM-DDTHH:00"], "rain": [], "temp": [], "chance": []}
+  public/grid/gauges.json     the last 48 hours of rain at every gauge, for the map tab (written with obs):
+                              {"time0": local "YYYY-MM-DDTHH:00", "st": [[id, lat, lon, [rain, ...]], ...]}
+                              index i = the hour ENDING at time0+i (local), as in the model grid files
   raw/obs-recent.json         10-minute values of the last two days, so a later run can complete an hour
   archive/fc-YYYY-MM-DDTHH.json.gz  every forecast run (rain and temperature per place)
 public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it into each release).
@@ -185,6 +188,28 @@ def _obs(root):
         if s is not None and 'from' not in s: s['from'] = cur['start']
     save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))
     print(f'obs: {len(touched)} stations updated')
+    gauges(stations.values())
+
+
+def gauges(stations, hours=48):
+    """All gauges' recent rain in one small file, so the map needs one request instead of one per station.
+    Station files index the UTC hour a total STARTED in; the map indexes by the local hour it ENDED in."""
+    now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    first = now - dt.timedelta(hours=hours)           # start of the first hour
+    out = []
+    for s in stations:
+        if s.get('irregular') or s.get('lat') is None: continue
+        cur = load(f'{DATA}/public/obs/{s["id"]}.json', None)
+        if not cur: continue
+        t0 = dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H').replace(tzinfo=dt.timezone.utc)
+        off = int((first - t0).total_seconds() // 3600)
+        rain = cur.get('rain') or []
+        vals = [rain[off + i] if 0 <= off + i < len(rain) else None for i in range(hours)]
+        while vals and vals[-1] is None: vals.pop()
+        if any(v is not None for v in vals):
+            out.append([s['id'], s['lat'], s['lon'], [None if v is None or v < 0 else round(v, 1) for v in vals]])
+    end1 = (first + dt.timedelta(hours=1)).astimezone(JERUSALEM)
+    save(f'{DATA}/public/grid/gauges.json', {'time0': end1.strftime('%Y-%m-%dT%H:00'), 'st': out})
 
 
 def series_hours(cur):

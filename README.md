@@ -46,7 +46,10 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   The forecast tab shows the warnings for the region of the nearest IMS town (within 15 km) that overlap each window.
 
 - `grid-collect.py` (every 3 h): a 0.25° rain grid over Israel for each of the five models (one multi-point
-  Open-Meteo request per model, ~765 calls a run) into `public/grid/`, for the map tab.
+  Open-Meteo request per model, ~765 calls a run) into `public/grid/`, for the map tab, from 48 hours ago to 7 days ahead.
+  The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.
+  The map runs hour by hour from the past into the forecast, coloured by mm per hour like the forecast tab
+  (a total in mm is a second mode).
 
 Crontab lines: `*/20 * * * * cd $HOME/weather-ims && python3 ims-collect.py obs >> obs.log 2>&1` and
 `17 */3 * * * cd $HOME/weather-ims && python3 ims-collect.py fc >> fc.log 2>&1` and

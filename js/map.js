@@ -1,21 +1,32 @@
 /* Tab: map — rain over the whole country, the five models side by side, plus how many of them agree.
-   The grid (0.25°, about the global models' resolution) is prepared every 3 hours by server/grid-collect.py,
-   so opening the tab loads five small files; nothing loads until the tab is opened. */
+   One timeline from two days ago into the forecast, an hour at a time: past hours show what the models computed in
+   the first hours of each run (the nearest they come to what fell) with the IMS rain gauges over them, later hours the
+   forecast. By default the colours are rain per hour, the same four steps as the forecast tab, so a state looks the
+   same everywhere; a total in mm stays available as a second mode with its own scale.
+   The grid (0.25°, about the global models' resolution) is prepared every 3 hours by server/grid-collect.py and the
+   gauges every 20 minutes by server/ims-collect.py, so opening the tab loads a few small files. */
 (function (R) {
   'use strict';
   const M = R.map = {};
   const BASE = 'ims/grid/';
   const BOX = { w: 33.875, e: 36.125, s: 29.375, n: 33.625 };   // grid cell edges
   const ASPECT = (BOX.e - BOX.w) * Math.cos(31.5 * Math.PI / 180) / (BOX.n - BOX.s);
-  const PERIODS = { 6: '6 שעות', 24: 'יממה', 72: '3 ימים' };
-  // mm in the period -> colour (light to heavy), the same idea as the intensity pills
-  const SCALE = [[0.2, 'rgba(103,232,249,.55)'], [1, '#22d3ee'], [3, '#3b82f6'], [6, '#1d4ed8'], [10, '#fbbf24'], [20, '#f97316'], [40, '#e11d48']];
+  const PERIODS = { 1: 'שעה', 3: '3 שעות', 6: '6 שעות', 24: 'יממה' };
+  const STEP = { 1: 1, 3: 3, 6: 6, 24: 6 };   // slider step for each period; days move by 6 hours
+  // Rain per hour: the forecast tab's steps (R.iClass) and colours (--i1..--i4), read from the CSS in init.
+  const RATE = [[0.05, '--i1', 'טפטוף'], [0.3, '--i2', 'גשם קל'], [1.5, '--i3', 'גשם'], [5, '--i4', 'גשם חזק']];
+  // Total mm in the period, a different unit, so a separate scale
+  const TOTAL = [[0.2, 'rgba(103,232,249,.55)'], [1, '#22d3ee'], [3, '#3b82f6'], [6, '#1d4ed8'], [10, '#fbbf24'], [20, '#f97316'], [40, '#e11d48']];
   const AGREE = ['rgba(0,0,0,0)', 'rgba(148,163,184,.35)', 'rgba(96,165,250,.45)', 'rgba(59,130,246,.65)', 'rgba(37,99,235,.85)', '#1e40af'];
-  const AGREE_MM = 1;
-  let data = null, loading = null, period = 6, start = null;
+  const AGREE_RATE = 0.3, AGREE_MM = 1;   // "predicts rain": light rain in some hour, or 1 mm in the period
+  let data = null, gauges = null, loading = null, period = 1, start = null, timer = null;
   // One map or all of them. Phones default to one map (the median of the models), wider screens to all.
-  const VIEW_KEY = 'rn:mapView';
-  let view = (() => { try { return localStorage.getItem(VIEW_KEY); } catch (e) { return null; } })() || (window.innerWidth < 700 ? 'median' : 'all');  // start: hours from T0 of the shown block's start
+  const VIEW_KEY = 'rn:mapView', MODE_KEY = 'rn:mapMode';
+  const stored = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } };
+  let view = stored(VIEW_KEY) || (window.innerWidth < 700 ? 'median' : 'all');
+  let mode = stored(MODE_KEY) === 'total' ? 'total' : 'rate';   // rate: mm per hour (the rainiest hour); total: mm in the period
+  let rateCols = RATE.map(() => '#888'), fieldCols = rateCols;
 
   // Coast, lakes and a few towns for orientation (lat, lon). Hand-drawn at about 1 km, ample for a 25 km grid.
   const COAST = [[33.625, 35.41], [33.56, 35.37], [33.4, 35.26], [33.27, 35.19], [33.12, 35.14], [33.09, 35.105], [33.01, 35.09], [32.93, 35.07],
@@ -29,16 +40,25 @@
   const TOWNS = [['חיפה', 32.79, 34.99], ['תל אביב', 32.08, 34.78], ['ירושלים', 31.77, 35.21], ['באר שבע', 31.25, 34.79], ['אילת', 29.56, 34.95], ['טבריה', 32.79, 35.53, 1]];  // 1: label east of the dot
 
   M.init = function () {
+    const css = getComputedStyle(document.documentElement);
+    rateCols = RATE.map(([, v]) => css.getPropertyValue(v).trim() || '#888');
+    // on the map the field is translucent so the coast shows through, drizzle more so: it covers wide areas
+    const hexA = (h, a) => /^#[0-9a-f]{6}$/i.test(h) ? `rgba(${[1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',')},${a})` : h;
+    fieldCols = rateCols.map((c, i) => hexA(c, i ? .8 : .45));
     R.$('#tab-map').addEventListener('click', e => {
       // a small map in the side-by-side view opens large on click
       const small = e.target.closest('.mapgrid .mapp');
-      const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]'),
+      const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]'), md = e.target.closest('[data-mode]'),
+        go = e.target.closest('[data-go]'),
         v = e.target.closest('[data-view]') || (small && { dataset: { view: small.querySelector('canvas').dataset.k } });
-      if (v) { view = v.dataset.view; try { localStorage.setItem(VIEW_KEY, view); } catch (err) { /* not remembered */ } render(); }
-      if (p) { period = +p.dataset.period; start = clamp(snap(start)); render(); }
-      if (s) { start = clamp(start + 6 * +s.dataset.step); render(); }
+      if (v) { view = v.dataset.view; store(VIEW_KEY, view); render(); }
+      if (md) { mode = md.dataset.mode; store(MODE_KEY, mode); render(); }
+      if (p) { period = +p.dataset.period; start = clamp(start); render(); }
+      if (s) { stop(); start = clamp(start + STEP[period] * +s.dataset.step); update(); }
+      if (go && go.dataset.go === 'now') { stop(); start = clamp(nowIdx()); update(); }
+      if (go && go.dataset.go === 'play') timer ? stop() : play();
     });
-    R.$('#tab-map').addEventListener('input', e => { if (e.target.id === 'map-slider') { start = +e.target.value; draw(); label(); } });
+    R.$('#tab-map').addEventListener('input', e => { if (e.target.id === 'map-slider') { stop(); start = clamp(+e.target.value); update(); } });
     window.addEventListener('resize', () => { if (R.currentTab === 'map' && data) draw(); });
     R.onLoc(() => { if (R.currentTab === 'map' && data) draw(); });
   };
@@ -47,107 +67,170 @@
     if (data) { render(); return; }
     const out = R.$('#map-out');
     out.innerHTML = R.loading('טוען מפות גשם…');
-    loading = loading || Promise.all(R.CORE_MODELS.map(m => R.fetchJSON(BASE + m.id + '.json', { ttl: 30 * 60e3 }).then(j => [m, j]).catch(() => [m, null])));
-    const res = await loading; loading = null;
+    loading = loading || Promise.all([
+      Promise.all(R.CORE_MODELS.map(m => R.fetchJSON(BASE + m.id + '.json', { ttl: 30 * 60e3 }).then(j => [m, j]).catch(() => [m, null]))),
+      R.fetchJSON(BASE + 'gauges.json', { ttl: 10 * 60e3 }).catch(() => null)]);
+    const [res, g] = await loading; loading = null;
     const ok = res.filter(([, j]) => j);
     if (!ok.length) { out.innerHTML = R.errorBox('מפות הגשם זמינות רק באתר numbersguys.com/weather.'); return; }
     ok.forEach(([, j]) => { if (j.enc === 'rle10' && !j._dec) { j.p = j.p.map(unrle); j._dec = true; } });
     const t0 = Math.min(...ok.map(([, j]) => hours(j.time0)));
     data = { t0, models: ok.map(([m, j]) => ({ m, j, off: hours(j.time0) - t0, n: j.p[0].length })), issued: ok[0][1].issued };
-    data.max = Math.max(...data.models.map(x => x.off + x.n));
-    const now = hours(R.todayStr() + 'T' + String(R.nowHour()).padStart(2, '0') + ':00') - t0;
-    start = clamp(snap(now));
+    data.max = Math.max(...data.models.map(x => x.off + x.n)) - 1;   // last hour index with a value
+    gauges = g && g.st && g.st.length ? { off: hours(g.time0) - t0, st: g.st } : null;
+    start = clamp(nowIdx());
     render();
   };
 
   /* server/grid-collect.py compacts each series: n >= 0 -> n tenths of a mm; -k -> k dry hours; null -> no value */
   const unrle = arr => { const out = []; for (const v of arr) { if (v == null) out.push(null); else if (v < 0) for (let i = 0; i < -v; i++) out.push(0); else out.push(v / 10); } return out; };
-  /* hours since 1970 for a local "YYYY-MM-DDTHH:00" key, treated as naive (fine for 6-hour steps) */
+  /* hours since 1970 for a local "YYYY-MM-DDTHH:00" key, treated as naive (an hour's gap or overlap at a clock change) */
   const hours = k => Date.parse(k.slice(0, 13) + ':00:00Z') / 36e5;
   const keyOf = h => new Date((data.t0 + h) * 36e5).toISOString().slice(0, 13);
-  const snap = h => h - (((data.t0 + h) % 6) + 6) % 6;   // blocks start at 00, 06, 12, 18 local
-  const clamp = h => Math.max(snap(6), Math.min(h, snap(data.max - period)));
+  /* The shown window covers the hours ENDING at start+1 .. start+period (hour index h = the hour ending at t0+h).
+     nowIdx: the window whose first hour is the one in progress. */
+  const nowIdx = () => hours(R.todayStr() + 'T' + String(R.nowHour()).padStart(2, '0') + ':00') - data.t0;
+  const snap = h => { const st = STEP[period]; return h - (((data.t0 + h) % st) + st) % st; };   // 3- and 6-hour blocks start at 00, 03 / 00, 06 … local
+  const lo = () => { const h = snap(0); return h < 0 ? h + STEP[period] : h; };
+  const hi = () => snap(data.max - period);
+  const clamp = h => Math.max(lo(), Math.min(snap(h), hi()));
+  const when = () => { const n = nowIdx(); return start + period <= n ? 'past' : start >= n ? 'future' : 'now'; };
 
-  /* total rain at grid point i for one model over [start, start+period): hours ending start+1 .. start+period */
-  function total(x, i) {
-    let t = 0;
+  /* one model at grid point i over the window: the rainiest hour (rate) or the total (total); null if any hour is missing */
+  function value(series, off) {
+    let t = 0, mx = 0;
     for (let k = start + 1; k <= start + period; k++) {
-      const v = x.j.p[i][k - x.off];
+      const v = series[k - off];
       if (v == null) return null;
-      t += v;
+      t += v; if (v > mx) mx = v;
     }
-    return t;
+    return mode === 'rate' ? mx : t;
+  }
+
+  function play() {
+    if (start >= hi()) start = lo();
+    timer = setInterval(() => {
+      if (R.currentTab !== 'map' || start >= hi()) { stop(); return; }
+      start = clamp(start + STEP[period]); update();
+    }, 700);
+    playBtn();
+  }
+  function stop() { if (timer) { clearInterval(timer); timer = null; playBtn(); } }
+  function playBtn() {
+    const b = R.$('#map-play'); if (!b) return;
+    b.textContent = timer ? '⏸' : '▶'; b.setAttribute('aria-label', timer ? 'עצירה' : 'הפעלה'); b.classList.toggle('on', !!timer);
   }
 
   function label() {
     const a = keyOf(start), b = keyOf(start + period);
     const day = s => R.esc(R.dayLabel(s.slice(0, 10))), h = s => +s.slice(11, 13);
-    R.$('#map-when').innerHTML = a.slice(0, 10) === b.slice(0, 10) || (h(b) === 0 && period === 6)
+    R.$('#map-when').innerHTML = a.slice(0, 10) === b.slice(0, 10) || h(b) === 0
       ? `${day(a)} · ${R.range(h(a), h(b) || 24)}` : `${day(a)} <span dir="ltr">${R.hh(h(a))}</span> עד ${day(b)} <span dir="ltr">${R.hh(h(b))}</span>`;
+    const w = when();
+    const tag = R.$('#map-tag');
+    tag.className = 'map-tag ' + w;
+    tag.textContent = w === 'past' ? 'מה ירד' : w === 'now' ? 'עכשיו' : 'תחזית';
+  }
+
+  /* where "now" falls on the slider, as a share of its length */
+  const nowPct = () => Math.max(0, Math.min(100, (nowIdx() - lo()) / Math.max(1, hi() - lo()) * 100));
+
+  function legend() {
+    if (view === 'agree') return '';
+    if (rateOn()) return `<div class="legend map-legend"><span class="muted">${period > 1 ? 'השעה הכי גשומה, ' : ''}מ״מ לשעה:</span>${RATE.map(([v, , t], i) =>
+      `<span><i style="background:${rateCols[i]}"></i>${t} <small class="muted" dir="ltr">${RATE[i + 1] ? v + '–' + RATE[i + 1][0] : v + '+'}</small></span>`).join('')}</div>`;
+    return `<div class="legend map-legend"><span class="muted">סה״כ מ״מ ב${PERIODS[period]}:</span>${TOTAL.map(([v, c], i) =>
+      `<span><i style="background:${c}"></i>${v}${TOTAL[i + 1] ? '–' + TOTAL[i + 1][0] : '+'}</span>`).join('')}</div>`;
   }
 
   function render() {
+    stop();
     const out = R.$('#map-out');
     out.innerHTML = `
       <div class="map-ctl">
-        <div class="seg" role="group" aria-label="תקופה">${Object.entries(PERIODS).map(([k, t]) =>
+        <div class="seg" role="group" aria-label="משך">${Object.entries(PERIODS).map(([k, t]) =>
           `<button type="button" data-period="${k}" class="${+k === period ? 'on' : ''}" aria-pressed="${+k === period}">${t}</button>`).join('')}</div>
-        <div class="map-time">
-          <button type="button" class="chip" data-step="-1" aria-label="מוקדם יותר">→</button>
-          <b id="map-when"></b>
-          <button type="button" class="chip" data-step="1" aria-label="מאוחר יותר">←</button>
-        </div>
-        <input type="range" id="map-slider" min="${clamp(-1e9)}" max="${clamp(1e9)}" step="6" value="${start}" aria-label="זמן">
+        ${period > 1 ? `<div class="seg" role="group" aria-label="מה מוצג">${[['rate', 'עוצמה לשעה'], ['total', 'סה״כ מ״מ']].map(([k, t]) =>
+          `<button type="button" data-mode="${k}" class="${k === mode ? 'on' : ''}" aria-pressed="${k === mode}">${t}</button>`).join('')}</div>` : ''}
+        <button type="button" class="chip" data-go="now">עכשיו</button>
+      </div>
+      <div class="map-time">
+        <button type="button" class="chip" id="map-play" data-go="play" aria-label="הפעלה">▶</button>
+        <button type="button" class="chip" data-step="-1" aria-label="מוקדם יותר">→</button>
+        <span class="map-now"><b id="map-when"></b> <span id="map-tag" class="map-tag"></span></span>
+        <button type="button" class="chip" data-step="1" aria-label="מאוחר יותר">←</button>
+      </div>
+      <div class="map-tl">
+        <input type="range" id="map-slider" min="${lo()}" max="${hi()}" step="${STEP[period]}" value="${start}" aria-label="זמן">
+        <div class="map-axis" aria-hidden="true"><i style="width:${nowPct()}%"></i><b style="inset-inline-start:${nowPct()}%"></b>
+          <span>מה ירד</span><span>תחזית</span></div>
       </div>
       <div class="map-views" role="group" aria-label="איזו מפה">${views().map(([k, t]) =>
         `<button type="button" class="chip${k === view ? ' on' : ''}" data-view="${k}" aria-pressed="${k === view}">${t}</button>`).join('')}</div>
       ${view === 'all' ? `<div class="mapgrid">${data.models.map((x, k) => fig(k, `<b>${R.esc(x.m.he)}</b> <small>${R.esc(x.m.code)}</small>`)).join('')}
-        ${fig('agree', `<b>כמה מסכימים</b> <small>≥${AGREE_MM} מ״מ</small>`, 'agree')}</div>`
+        ${fig('agree', `<b>כמה מסכימים</b> <small>${agreeText()}</small>`, 'agree')}</div>`
         : `<div class="mapone">${fig(view, caption(view), view === 'agree' ? 'agree' : '')}</div>`}
-      ${view !== 'agree' ? `<div class="legend map-legend"><span class="muted">מ״מ ב${PERIODS[period]}:</span>${SCALE.map(([v, c], i) =>
-        `<span><i style="background:${c}"></i>${v}${SCALE[i + 1] ? '–' + SCALE[i + 1][0] : '+'}</span>`).join('')}</div>` : ''}
+      ${legend()}
       ${view === 'agree' || view === 'all' ? `<div class="legend map-legend"><span class="muted">כמה מודלים צופים גשם:</span>${AGREE.slice(1).map((c, i) =>
         `<span><i style="background:${c}"></i>${i + 1}</span>`).join('')}</div>` : ''}
+      <p class="muted small" id="map-gnote"></p>
       ${view === 'all' ? '<p class="muted small">לחיצה על מפה מציגה אותה בגדול.</p>' : ''}
       ${view === 'median' ? '<p class="muted small">חציון: בכל נקודה, הכמות האמצעית מבין חמשת המודלים. היא לא מושפעת ממודל אחד קיצוני, ולכן מתאימה כמפה אחת.</p>' : ''}
-      <p class="muted small">רשת של כ-25 ק״מ, כמו הרזולוציה של המודלים הגלובליים, ולכן מקלחת מקומית לא תופיע. המפות עודכנו ב-${R.esc(new Date(data.issued).toLocaleTimeString('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit' }))}.
-        ● = המקום שבחרתם. מקור: Open-Meteo.</p>`;
-    label();
-    draw();
+      <p class="muted small">בשעות שעברו, המפה מראה מה שהמודלים חישבו בשעות הראשונות של כל ריצה, הכי קרוב למה שירד ברשת שלהם. בשעות הבאות היא מראה את התחזית.
+        רשת של כ-25 ק״מ, כמו הרזולוציה של המודלים הגלובליים, ולכן מקלחת מקומית לא תופיע. המפות עודכנו ב-${R.esc(new Date(data.issued).toLocaleTimeString('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit' }))}.
+        ● = המקום שבחרתם. מקור: Open-Meteo${gauges ? ', ומדי הגשם של השירות המטאורולוגי' : ''}.</p>`;
+    update();
   }
 
+  function update() { label(); draw(); }
+  const rateOn = () => mode === 'rate' || period === 1;   // one hour: the rate and the total are the same number
+
+  const agreeText = () => rateOn() ? `גשם קל ומעלה${period > 1 ? ' בשעה כלשהי' : ''}` : `≥${AGREE_MM} מ״מ`;
   const views = () => [['median', 'חציון המודלים'], ...data.models.map((x, k) => [String(k), x.m.he]), ['agree', 'כמה מסכימים'], ['all', 'כל המפות']];
-  const caption = v => v === 'median' ? '<b>חציון חמשת המודלים</b>' : v === 'agree' ? `<b>כמה מודלים צופים גשם</b> <small>≥${AGREE_MM} מ״מ</small>`
+  const caption = v => v === 'median' ? '<b>חציון חמשת המודלים</b>' : v === 'agree' ? `<b>כמה מודלים צופים גשם</b> <small>${agreeText()}</small>`
     : `<b>${R.esc(data.models[+v].m.he)}</b> <small>${R.esc(data.models[+v].m.code)}</small>`;
   const fig = (k, cap, cls = '') => `<figure class="mapp ${cls}"${view === 'all' ? ' title="לחיצה: הצגה בגדול"' : ''}><figcaption>${cap}</figcaption><canvas data-k="${k}"></canvas></figure>`;
   const median = a => { const s = a.filter(v => v != null).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
+  /* gauges with a value for every hour of the window (only once it has passed): [lat, lon, value] */
+  function gaugeVals() {
+    if (!gauges || when() !== 'past') return [];
+    return gauges.st.map(([, la, lo, r]) => [la, lo, value(r, gauges.off)]).filter(g => g[2] != null);
+  }
+
   function draw() {
     const slider = R.$('#map-slider'); if (slider) slider.value = start;
-    const grids = data.models.map(x => x.j.lats.flatMap((_, a) => x.j.lons.map((_, b) => total(x, a * x.j.lons.length + b))));
+    const grids = data.models.map(x => x.j.lats.flatMap((_, a) => x.j.lons.map((_, b) => value(x.j.p[a * x.j.lons.length + b], x.off))));
+    const gv = gaugeVals();
+    const note = R.$('#map-gnote');
+    if (note) note.innerHTML = gv.length && view !== 'agree'
+      ? `<span class="gdot"></span> עיגולים: מה שנמדד ב-${gv.length} מדי גשם של השירות המטאורולוגי${view === 'all' ? ' (במפה הגדולה)' : ''}. עיגול ריק: יבש.`
+      : gauges && when() !== 'past' && view !== 'agree' ? 'מדי הגשם מופיעים במפה כשהשעות שנבחרו כבר עברו.' : '';
+    const thr = rateOn() ? AGREE_RATE : AGREE_MM;
     R.$$('#map-out canvas').forEach(cv => {
       const k = cv.dataset.k;
       const vals = k === 'agree'
-        ? grids[0].map((_, i) => { const av = grids.filter(g => g[i] != null); return av.length ? av.filter(g => g[i] >= AGREE_MM).length : null; })
+        ? grids[0].map((_, i) => { const av = grids.filter(g => g[i] != null); return av.length ? av.filter(g => g[i] >= thr).length : null; })
         : k === 'median' ? grids[0].map((_, i) => median(grids.map(g => g[i])))
         : grids[+k];
-      if (cv.closest('.mapone')) {  // one map: as large as fits on the screen, without scrolling past it
-        const box = cv.closest('.mapone').clientWidth;
-        cv.style.width = Math.round(Math.min(box, 460, Math.max(220, (window.innerHeight - 170) * ASPECT))) + 'px';
+      const one = cv.closest('.mapone');
+      if (one) {  // one map: as large as fits on the screen, without scrolling past it
+        cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';
       }
-      paint(cv, vals, k === 'agree');
+      paint(cv, vals, k === 'agree', one && k !== 'agree' ? gv : []);
     });
   }
 
-  function color(v, agree) {
+  function color(v, agree, solid) {
     if (v == null) return null;
     if (agree) return AGREE[Math.min(5, v)];
     let c = null;
-    for (const [t, col] of SCALE) if (v >= t) c = col;
+    if (rateOn()) RATE.forEach(([t], i) => { if (v >= t) c = (solid ? rateCols : fieldCols)[i]; });
+    else for (const [t, col] of TOTAL) if (v >= t) c = col;
     return c;
   }
 
-  function paint(cv, vals, agree) {
+  function paint(cv, vals, agree, gv) {
     const { lats, lons } = data.models[0].j;
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = Math.round(W / ASPECT);
     cv.style.height = H + 'px'; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
@@ -189,6 +272,13 @@
       g.textAlign = east ? 'left' : 'right';
       g.strokeStyle = 'rgba(10,19,34,.8)'; g.lineWidth = 3; g.strokeText(name, X(lo) + (east ? 4 : -4), Y(la) + 4);
       g.fillText(name, X(lo) + (east ? 4 : -4), Y(la) + 4);
+    }
+    // rain gauges: what was measured, in the same colours; an empty ring where it was dry
+    for (const [la, lo, v] of gv) {
+      const c = color(v, false, true);
+      g.beginPath(); g.arc(X(lo), Y(la), 4, 0, 7);
+      if (c) { g.fillStyle = c; g.fill(); g.strokeStyle = '#0b1220'; g.lineWidth = 1.5; g.stroke(); }
+      else { g.strokeStyle = 'rgba(226,232,240,.7)'; g.lineWidth = 1.2; g.stroke(); }
     }
     // the chosen place
     const L = R.state.loc;
