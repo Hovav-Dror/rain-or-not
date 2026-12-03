@@ -146,8 +146,10 @@ def merge(path, hours, fill_only=False, replace=()):
 
 def hour_values(slots):
     """Six 10-minute slots {'0'..'5': {'r', 't', 'f'}} -> one hour: rain total only if all six arrived,
-    temperature and apparent temperature at the end of the hour."""
-    return {'rain': round(sum(v['r'] for v in slots.values()), 2) if len(slots) == 6 else None,
+    temperature and apparent temperature at the end of the hour. A negative value is an IMS error code, so that
+    hour gets no rain total."""
+    ok = len(slots) == 6 and all(v['r'] is not None and v['r'] >= 0 for v in slots.values())  # IMS error codes are negative (-9999)
+    return {'rain': round(sum(v['r'] for v in slots.values()), 2) if ok else None,
             'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}
 
 

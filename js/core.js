@@ -175,7 +175,7 @@ window.R = window.R || {};
         const mk = (arr, end = 0) => ({ get: (date, h) => {
           const k = arr && utcHourEnding(date, h + end); if (!k) return null;
           const v = arr[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
-          return v == null ? null : v;
+          return v == null || v < 0 ? null : v;  // negative: an IMS error code (-9999) kept by older collector runs
         } });
         return { st: n.s, km: n.km, ser: mk(j.rain, 1), tser: mk(j.temp), fser: mk(j.feel) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
