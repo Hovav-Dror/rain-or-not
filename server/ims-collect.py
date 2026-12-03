@@ -13,6 +13,8 @@
                        the suffix and put summer-time hours one hour early; --replace refetches the range and
                        overwrites the hours near summer time (backfill --replace 2025-09-01 2025-10-31, and
                        2026-03-01 2026-10-31).
+  ims-collect.py leads  (also at the end of every fc run): from the archived forecast runs, the IMS forecast for each
+                       day as it stood 1..7 days before, per town, so the site can score IMS like the models.
   ims-collect.py import DIR [--replace]   merge station files made elsewhere (DIR/public/obs/*.json, from a backfill
                        run with IMS_DATA=DIR) into DATA, filling only empty hours (--replace: also overwriting the hours
                        near summer time). Takes seconds, so the server never has to spend hours on the API.
@@ -24,6 +26,10 @@ Writes into DATA (default /srv/static/weather-data):
                               arrived); temp and feel (apparent temperature) at the end of that hour
   public/fc/index.json        forecast places [{lid, name, lat, lon}] and the time of the last run
   public/fc/<lid>.json        {"issued", "time": [local "YYYY-MM-DDTHH:00"], "rain": [], "temp": [], "chance": []}
+  public/fc/leads/<lid>.json  {"from": first day, "leads": {"1": {"YYYY-MM-DD": [24 hourly rain values], ...}, ... "7": {...}}}
+                              lead L of day D = the last run issued before D 00:00 local minus L-1 days (lead 1: the
+                              last run of the day before), like the models' "N days before". Value h = the hour h..h+1,
+                              the same as public/fc/<lid>.json. Only days the run covers in full.
   public/grid/gauges.json     the last 48 hours of rain at every gauge, for the map tab (written with obs):
                               {"time0": local "YYYY-MM-DDTHH:00", "st": [[id, lat, lon, [rain, ...]], ...]}
                               index i = the hour ENDING at time0+i (local), as in the model grid files
@@ -389,9 +395,42 @@ def fc():
     save(f'{DATA}/public/fc/index.json', {'issued': issued, 'places': index})
     save(f"{DATA}/archive/fc-{issued[:13]}.json.gz", {'issued': issued, 'places': archive}, gz=True)
     print(f'fc: {len(index)} places')
+    try:
+        leads()
+    except Exception as e:  # scoring is extra: never let it fail the forecast run
+        print('leads failed:', e, file=sys.stderr)
+
+
+MAX_LEAD = 7
+
+
+def leads():
+    """Rebuild public/fc/leads/ from every archived run (a few hundred small files, a second or two)."""
+    adir = f'{DATA}/archive'
+    runs = sorted(f for f in os.listdir(adir) if f.startswith('fc-') and f.endswith('.json.gz')) if os.path.isdir(adir) else []
+    out = {}   # lid -> lead -> day -> 24 values; runs are read oldest first, so a later run overwrites an earlier one
+    for f in runs:
+        try:
+            with gzip.open(f'{adir}/{f}', 'rb') as fh: j = json.loads(fh.read())
+        except Exception as e:
+            print('skip', f, e, file=sys.stderr); continue
+        issued = dt.datetime.strptime(j['issued'], '%Y-%m-%dT%H:%MZ').replace(tzinfo=dt.timezone.utc)
+        for lid, p in j['places'].items():
+            at = dict(zip(p['time'], p['rain']))
+            for day in sorted({t[:10] for t in p['time']}):
+                start = dt.datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=JERUSALEM)
+                vals = [at.get(f'{day}T{h:02d}:00') for h in range(24)]
+                if any(v is None for v in vals): continue
+                for L in range(1, MAX_LEAD + 1):
+                    if issued < start - dt.timedelta(days=L - 1):
+                        out.setdefault(lid, {}).setdefault(str(L), {})[day] = vals
+    for lid, ls in out.items():
+        days = [d for l in ls.values() for d in l]
+        save(f'{DATA}/public/fc/leads/{lid}.json', {'from': min(days), 'leads': ls})
+    print(f'leads: {len(out)} places from {len(runs)} runs')
 
 
 if __name__ == '__main__':
     args = [a for a in sys.argv[2:] if a != '--replace']
     kw = {'replace': True} if '--replace' in sys.argv[2:] else {}
-    {'obs': obs, 'fc': fc, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*args, **kw)
+    {'obs': obs, 'fc': fc, 'leads': leads, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*args, **kw)

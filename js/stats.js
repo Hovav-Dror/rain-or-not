@@ -7,6 +7,7 @@
   const WINTER_PERIODS = ['season', 'season2', 'all'];
   const isWinter = d => { const mo = +d.slice(5, 7); return mo >= 10 || mo <= 4; }; // rainy season: Oct–Apr
   let res = null, lead = 1, metric = 'cont';
+  const SMALL = 30;  // fewer contested days than this: the headline says the sample is small
   let runId = 0;  // a newer run, or a change of place, makes an older run that is still loading drop its result
 
   const METRICS = {
@@ -69,15 +70,28 @@
     const winterOnly = WINTER_PERIODS.includes(R.$('#st-period').value);
     const loc = R.state.loc, ms = R.activeModels(), truthId = R.$('#st-truth').value;
     const lastDay = to >= 24 ? R.addDays(end, 1) : end;  // rain of 23:00-24:00 is stamped 00:00 the next day
-    out.innerHTML = R.loading(`מושך ${R.daysBetween(start, end) + 1} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית…${R.daysBetween(start, end) > 400 ? ' בטווח ארוך זה עשוי לקחת עד חצי דקה.' : ''}`);
+    // One request per model plus the truth: each can take many seconds over a long period, so show which have arrived.
+    const nDays = R.daysBetween(start, end) + 1;
+    const parts = ms.map(m => ({ t: m.he, done: false })).concat([{ t: 'מה ירד בפועל', done: false }]);
+    const draw = () => {
+      if (me !== runId) return;
+      const k = parts.filter(x => x.done).length;
+      out.innerHTML = `<div class="state prog"><div class="prog-top"><span class="spin"></span>מושך ${nDays} ימים × ${ms.length} מודלים × ${MAX_LEAD + 1} זמני תחזית · ${k} מתוך ${parts.length}</div>` +
+        `<span class="bar"><i style="width:${Math.max(4, 100 * k / parts.length)}%"></i></span>` +
+        `<div class="prog-list">${parts.map(x => `<span class="${x.done ? 'ok' : ''}">${x.done ? '✓' : '…'} ${R.esc(x.t)}</span>`).join('')}</div>` +
+        `${nDays > 400 ? `<span class="muted small">בטווח ארוך זה עשוי לקחת ${nDays > 700 ? 'דקה או שתיים' : 'עד חצי דקה'}.</span>` : ''}</div>`;
+    };
+    const track = (i, p) => { p.then(() => { parts[i].done = true; draw(); }, () => { parts[i].done = true; draw(); }); return p; };
+    draw();
     try {
-      const [prev, truthJ, gauge] = await Promise.all([
-        R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 })])),
-        R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 }),
-        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
+      const [prev, truthJ, gauge, imsL] = await Promise.all([
+        R.allSettled(ms.map((m, i) => [m.id, track(i, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 }))])),
+        track(ms.length, R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 })),
+        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null,
+        R.ims.leads(loc)
       ]);
       if (me !== runId) return;
-      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge };
+      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -91,7 +105,7 @@
 
   function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0 }; }
 
-  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge }) {
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL }) {
     const thr = R.settings.threshold;
     const days = R.dateRange(start, end).filter(d => !winterOnly || isWinter(d));
     const tSer = R.series(truthJ, 'precipitation', R.truthModel(truthId));
@@ -104,7 +118,7 @@
     });
     const gaugeNote = truthId !== 'ims_gauge' ? '' : gauge
       ? `״מה קרה בפועל״: ${gaugeDays} מתוך ${days.length} הימים לפי מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ, מקור: השירות המטאורולוגי), השאר לפי ERA5.`
-      : '״מה קרה בפועל״: לפי ERA5, כי אין תחנה של השמ״מ עד 10 ק״מ או שאין עדיין נתונים.';
+      : '״מה קרה בפועל״: לפי ERA5, כי אין תחנה של השמ״מ עד 15 ק״מ או שאין עדיין נתונים.';
     const F = {};
     ms.forEach(m => {
       F[m.id] = [];
@@ -114,9 +128,16 @@
         F[m.id][L] = days.map(d => R.sumVals(R.windowVals(ser, d, from, to), true).total);
       }
     });
+    // IMS (archived on our server since Dec 2026): scored on the same days and truth, but it takes no part in what
+    // makes a day contested, in the vote or in the calibration, so the models' results stay the same with or without it.
+    const I = imsL ? Array.from({ length: MAX_LEAD + 1 }, (_, L) => days.map(d => {
+      if (!L || to > 24) return null;
+      return R.sumVals(R.windowVals({ get: (dd, h) => imsL.rain(L, dd, h) }, d, from, to), true).total;
+    })) : null;
     const byLead = [];
     for (let L = 0; L <= MAX_LEAD; L++) {
       const st = {}; ms.forEach(m => { st[m.id] = blank(); });
+      st.ims = blank();
       st.majority = Object.assign(blank(), { vote: true });  // a yes/no vote with no amount, so no error in mm
       // Calibrate over the models that have data at this lead (some, e.g. ARPEGE, don't reach 4+ days).
       const calMs = ms.filter(m => F[m.id][L].some(v => v != null));
@@ -145,6 +166,7 @@
         };
         ms.forEach((m, k) => { if (vals[k] != null) score(st[m.id], vals[k]); });
         score(st.majority, yes.length * 2 > av.length ? thr : 0); // majority vote as a pseudo-model
+        if (I && I[L][i] != null) score(st.ims, I[L][i]);
         if (!trivial) ms.forEach((a, ka) => ms.forEach((b, kb) => {
           if (vals[ka] == null || vals[kb] == null) return;
           const p = pairs[a.id + '|' + b.id]; p[1]++; if ((vals[ka] >= thr) === (vals[kb] >= thr)) p[0]++;
@@ -162,7 +184,7 @@
       });
       byLead.push({ st, calib, calMs, pairs, cls, contested });
     }
-    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote };
+    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote, ims: imsL ? { place: imsL.place, km: imsL.km, from: imsL.from } : null };
   }
 
   function saveSkill() {
@@ -215,6 +237,15 @@
     return out;
   }
 
+  /** Where IMS stands in the ranking: it is new, so say how much of it there is. */
+  function imsNote(B) {
+    if (!res.ims) return '';
+    const s = B.st.ims, where = `ל${R.esc(res.ims.place.name)}${res.ims.km >= 1.5 ? ` (${Math.round(res.ims.km)} ק״מ)` : ''}`;
+    const since = `התחזיות של השמ״מ נשמרות מאז ${R.ddmm(res.ims.from)}.${res.ims.from.slice(0, 4)}`;
+    if (!lead) return `<p class="muted small">${since}. אין להן גרסה ״ביום עצמו״, ולכן הן מופיעות רק מ״יום לפני״ והלאה.</p>`;
+    return `<p class="muted small">השמ״מ (התחזית ${where}): ${since}, ולכן ${s.contN ? `יש לו רק ${s.contN} ימי מחלוקת בתקופה` : 'עדיין אין לו ימי מחלוקת בתקופה'}${s.contN && s.contN < SMALL ? ', מעט מדי כדי לדרג' : ''}. הוא לא משפיע על הגדרת ימי המחלוקת, על הצבעת הרוב ועל הכוכב.</p>`;
+  }
+
   const bar = (v, max, color) => `<span class="bar"><i style="width:${v == null ? 0 : Math.max(1, 100 * v / max)}%;${color ? 'background:' + color : ''}"></i></span>`;
 
   function render() {
@@ -224,8 +255,10 @@
     const B = byLead[lead];
     const c = B.cls;
     const rows = ms.map(m => ({ name: m.he, code: m.code, color: m.color, s: B.st[m.id] }))
-      .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }]);
-    const board = rows.filter(r => r.s.contN).sort((a, b) => b.s.cont - a.s.cont);
+      .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }])
+      .concat(res.ims && B.st.ims.n ? [{ name: 'השמ״מ', code: 'IMS', color: '#e2e8f0', s: B.st.ims, maj: true, ims: true }] : []);
+    // IMS goes last whatever its score: a handful of days at the top of the list would read as a winner
+    const board = rows.filter(r => r.s.contN && !r.ims).sort((a, b) => b.s.cont - a.s.cont).concat(rows.filter(r => r.ims && r.s.contN));
     const M = B.calMs.length;
     const calOut = ms.filter(m => !B.calMs.includes(m));
     const calibMax = Math.max(1, ...B.calib.map(x => x[1]));
@@ -258,7 +291,10 @@
       ${res.gaugeNote ? `<p class="muted small">${R.esc(res.gaugeNote)}</p>` : ''}
       <div class="finding card">
         <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span>${res.winterOnly ? ' · רק חודשי החורף (אוקטובר–אפריל)' : ''} · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
-        <h3>${winner ? `כשהמודלים חלוקים, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${Math.round(winner.s.cont * 100)}% מהמקרים` : 'לא נמצאו מספיק ימי מחלוקת בתקופה הזו'}</h3>
+        <h3>${winner ? (c.split < SMALL
+          ? `מדגם קטן: ב-${c.split} ימי מחלוקת בלבד, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${winner.s.contOK} מהם`
+          : `כשהמודלים חלוקים, ה${R.esc(winner.name)} (${R.esc(winner.code)}) צדק ב-${Math.round(winner.s.cont * 100)}% מהמקרים`) : 'לא נמצאו מספיק ימי מחלוקת בתקופה הזו'}</h3>
+        ${winner && c.split < SMALL ? `<p class="small">בפחות מ-${SMALL} ימי מחלוקת, יום או יומיים לכאן או לכאן משנים את הדירוג. לתמונה יציבה יותר בחרו תקופה ארוכה יותר, למשל ״כל החורפים מאז 2024״.</p>` : ''}
         ${caveat}
         <div class="kpis">
           <div><b>${c.used}</b><span>ימים נבדקו</span></div>
@@ -278,7 +314,8 @@
         <section class="card">
           <h3 class="ch">כשהמודלים לא מסכימים — מי צודק?</h3>
           <p class="muted small">רק ימים שבהם לפחות מודל אחד צפה גשם ולפחות אחד צפה יבש (${c.split} ימים). ימים שכולם הסכימו לא עוזרים להבדיל בין המודלים.</p>
-          <div class="bars">${board.map(r => `<div class="brow${r.maj ? ' maj' : ''}"><span class="bl"><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></span>${bar(r.s.cont, 1, r.color)}<span class="bv">${Math.round(r.s.cont * 100)}%<small>${r.s.contOK}/${r.s.contN}</small></span></div>`).join('') || '<p class="muted">אין מספיק ימים.</p>'}</div>
+          <div class="bars">${board.map(r => `<div class="brow${r.maj ? ' maj' : ''}${r.ims ? ' imsb' : ''}"><span class="bl"><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></span>${bar(r.s.cont, 1, r.color)}<span class="bv">${Math.round(r.s.cont * 100)}%<small>${r.s.contOK}/${r.s.contN}</small></span></div>`).join('') || '<p class="muted">אין מספיק ימים.</p>'}</div>
+          ${imsNote(B)}
         </section>
         <section class="card">
           <h3 class="ch">כמה המודלים מסכימים, ומה קרה בפועל</h3>

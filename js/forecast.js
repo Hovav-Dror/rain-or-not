@@ -32,13 +32,64 @@
     });
     R.$('#fc-refresh').addEventListener('click', () => load(true));
     R.$('#fc-out').addEventListener('click', e => {
+      const sh = e.target.closest('[data-shift]');
+      if (sh) { const w = windows[+sh.dataset.shift]; if (w) { const len = w.to - w.from; w.from = +sh.dataset.f; w.to = w.from + len; changed(); R.toast('החלון הועבר ל-' + R.hh(w.from) + '–' + R.hh(w.to)); } return; }
+      const wb = e.target.closest('[data-watch]');
+      if (wb) { const w = windows[+wb.dataset.watch]; if (w && R.watch) R.watch.toggle(w).then(() => renderResults()); return; }
       const o = e.target.closest('[data-btopen]');
       if (o) { const w = windows[+o.dataset.btopen]; if (w) R.backtest.open(w.date, w.from, w.to); return; }
       const b = e.target.closest('[data-hview]'); if (!b) return;
       hView = b.dataset.hview; renderResults();
     });
     R.onLoc(() => { if (R.currentTab === 'forecast') load(); else loadedFor = null; });
+    pruneTrend();
   };
+
+  /* ---------- what changed since the user last looked ----------
+   * Each forecast the user sees is kept in this browser (per place and window, at most one every 3 hours), and
+   * the model cards show an arrow against the one seen 3 to 30 hours earlier. No extra requests: the models
+   * publish new runs 2 to 4 times a day, so a returning user sees which way each one moved. */
+  const TREND_MIN = 3 * 36e5, TREND_MAX = 30 * 36e5;
+  const trendKey = w => 'trend:' + R.locKey(R.state.loc) + '|' + w.date + '_' + w.from + '_' + w.to;
+  function trendBase(w, rows, at) {
+    const k = trendKey(w), list = R.store.get(k, []);
+    const base = list.filter(x => at - x.at >= TREND_MIN && at - x.at <= TREND_MAX).pop() || null;
+    if (!list.length || at - list[list.length - 1].at >= TREND_MIN) {
+      const t = {}; rows.forEach(r => { if (r.total != null) t[r.m.id] = +r.total.toFixed(2); });
+      if (Object.keys(t).length) R.store.set(k, list.filter(x => at - x.at <= TREND_MAX).concat([{ at, t }]).slice(-8));
+    }
+    return base;
+  }
+  function pruneTrend() {
+    try {
+      const today = R.todayStr();
+      Object.keys(localStorage).filter(k => k.startsWith('rn:trend:')).forEach(k => {
+        const d = k.split('|')[1]; if (!d || d.slice(0, 10) < today) localStorage.removeItem(k);
+      });
+    } catch (e) { /* storage off: nothing kept anyway */ }
+  }
+  const agoText = ms => { const h = Math.round(ms / 36e5); return h < 24 ? `${h} שעות` : 'יום'; };
+
+  /** The driest stretch of the same length on the same day (from 06:00, and not before the coming hour today):
+   *  fewest models with rain, then the lowest median. Shown only when it is clearly better than the chosen hours. */
+  function bestSlot(w, wi, rows, wet, avail, thr) {
+    const len = w.to - w.from;
+    if (!wet || len >= 18 || !avail.length) return '';
+    const h0 = w.date === R.todayStr() ? Math.max(6, R.nowHour() + 1) : 6;
+    let best = null;
+    for (let f = h0; f + len <= 24; f++) {
+      const tots = avail.map(r => r.ser ? R.sumVals(R.windowVals(r.ser, w.date, f, f + len), true).total : null);
+      if (tots.some(v => v == null)) continue;
+      const k = tots.filter(v => v >= thr).length, med = R.median(tots);
+      if (!best || k < best.k || (k === best.k && med < best.med - 1e-9)) best = { f, k, med };
+    }
+    if (!best || best.f === w.from) return '';
+    const curMed = R.median(avail.map(r => r.total));
+    if (!(best.k < wet || (curMed - best.med >= 0.5 && best.med <= curMed / 2))) return '';
+    return `<div class="best"><span>💡 <b>${best.k ? 'הכי פחות גשם' : 'יבש'} ${R.esc(R.dayLabel(w.date).split(' · ')[0])} בשעות ${R.range(best.f, best.f + len)}</b>: ` +
+      `${best.k} מתוך ${avail.length} מודלים צופים גשם, חציון ${R.fmtMM(best.med)} מ״מ <span class="muted">(בשעות שבחרתם: ${wet} מתוך ${avail.length}, חציון ${R.fmtMM(curMed)})</span></span>` +
+      `<button type="button" class="btn ghost sm" data-shift="${wi}" data-f="${best.f}">להעביר את החלון לשם</button></div>`;
+  }
   F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey()) load(); else renderResults(); };
   F.getWindows = () => windows;
   F.rerender = () => { if (data) renderResults(); };
@@ -113,7 +164,7 @@
         R.ims.warnings(loc)
       ]);
       if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
-      data = { models, ens, ctx, ims, gauge, warns, at: R.nowTime() };
+      data = { models, ens, ctx, ims, gauge, warns, at: R.nowTime(), ts: Date.now() };
       loadedFor = key;
       renderResults();
     })();
@@ -137,19 +188,24 @@
     return n >= 5 ? { p: yes / n, n, totals } : null;
   }
 
-  /** Spread of the window total over all ensemble members pooled: a single model run can't show how much
-   *  more rain is plausible, and on a day of heavy showers the wet end is what matters. */
-  function ensRange(ens) {
+  /** Ensembles in one place: the chance of rain from each centre, then how much rain all their members
+   *  pooled give (a single model run can't show how much more rain is plausible, and on a day of heavy
+   *  showers the wet end is what matters). */
+  function ensBlock(ens) {
+    if (!ens.length) return '';
+    const n = ens.reduce((a, x) => a + x.r.n, 0);
+    const probs = `<span class="ens-t">אנסמבלים <small class="muted">(${n} ריצות)</small></span><span class="muted">הסתברות לגשם:</span>` +
+      ens.map(x => `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)}</span>`).join('');
     const t = ens.flatMap(x => x.r.totals).sort((a, b) => a - b);
-    if (t.length < 20) return '';
-    const q = f => t[Math.min(t.length - 1, Math.floor(f * t.length))];
-    const lo = q(0.1), mid = q(0.5), hi = q(0.9), max = t[t.length - 1];
-    if (hi < 0.05) return '';
-    return `<div class="ens ensrange"><span class="muted">כמה גשם, לפי ${t.length} ריצות אנסמבל:</span>` +
-      `<span>בדרך כלל <b dir="ltr">${R.fmtMM(lo)}–${R.fmtMM(hi)}</b> מ״מ</span>` +
-      `<span>חציון <b>${R.fmtMM(mid)}</b></span>` +
-      `<span>בתרחיש הגשום ביותר <b class="wetc">${R.fmtMM(max)}</b></span>` +
-      `<span class="muted small imsnote">״בדרך כלל״: 80% מהריצות. כל ריצה מתחילה ממצב התחלתי מעט שונה, והפיזור מראה כמה הכמות לא ודאית.</span></div>`;
+    let amt = '';
+    if (t.length >= 20) {
+      const q = f => t[Math.min(t.length - 1, Math.floor(f * t.length))];
+      const lo = q(0.1), mid = q(0.5), hi = q(0.9), max = t[t.length - 1];
+      if (hi >= 0.05) amt = `<span class="ens-br"></span><span class="muted">כמה גשם:</span>` +
+        `<span>בדרך כלל <b dir="ltr">${R.fmtMM(lo)}–${R.fmtMM(hi)}</b> מ״מ</span><span>חציון <b>${R.fmtMM(mid)}</b></span>` +
+        `<span>בתרחיש הגשום ביותר <b class="wetc">${R.fmtMM(max)}</b></span>`;
+    }
+    return `<div class="ens">${probs}${amt}<span class="muted small imsnote">כל מרכז חיזוי מריץ את המודל עשרות פעמים, כל פעם ממצב התחלתי מעט שונה. ההסתברות היא אחוז הריצות שצופות גשם בחלון${amt ? ', ו״בדרך כלל״ הוא הטווח של 80% מהריצות' : ''}.</span></div>`;
   }
 
   function verdict(wet, avail) {
@@ -204,6 +260,11 @@
       const wet = avail.filter(r => r.total >= thr).length;
       const v = verdict(wet, avail.length);
       const hours = w.to - w.from;
+      const base = trendBase(w, rows, data.ts);
+      const moved = r => { const b = base && base.t[r.m.id]; if (b == null || r.total == null || Math.abs(r.total - b) < 0.3) return '';
+        return `<div class="mtrend ${r.total > b ? 'up' : 'down'}" title="לפני ${agoText(data.ts - base.at)}: ${R.fmtMM(b)} מ״מ">${r.total > b ? '▲' : '▼'} מ-${R.fmtMM(b)}</div>`; };
+      const anyMoved = rows.some(r => moved(r));
+      if (R.watch) R.watch.seen(w, R.state.loc, wet, avail.length);
       // History from the statistics tab (if computed for this place), for the same lead as this window:
       // a window 3 days away uses how the models did 3 days ahead. Older saved results lack per-lead data.
       const lead = Math.min(7, Math.max(0, R.daysBetween(R.todayStr(), w.date)));
@@ -237,7 +298,7 @@
             (peak >= 0.05 ? `<span class="pill ${R.iClass(peak)}"><small>שיא: </small>${R.iLabel(peak)}</span>` : '') +
             (cv.length ? `<span>הסתברות גשם עד <b>${Math.round(Math.max(...cv))}%</b></span>` : '') +
             (tv.length ? `<span>טמפ׳ <b dir="ltr">${Math.round(Math.min(...tv))}°–${Math.round(Math.max(...tv))}°</b></span>` : '')) +
-          `<span class="muted small imsnote">לא נכלל בספירה ובדירוג (אין עדיין ארכיון של התחזיות שלו). מקור: השירות המטאורולוגי</span></div>`;
+          `<span class="muted small imsnote">לא נכלל בספירה. הדיוק שלו מוצג בלשונית ״מי מדויק?״ (נאסף מדצמבר 2026). מקור: השירות המטאורולוגי</span></div>`;
       }
       // IMS warnings for this place whose validity overlaps the window. A red flood warning says more than
       // five grid models that smooth showers out, so it goes above the model cards.
@@ -269,13 +330,11 @@
       if (data.ctx) {
         const tv = R.windowVals(R.series(data.ctx, 'temperature_2m', ''), w.date, w.from, w.to).filter(x => x != null);
         const gv = R.windowVals(R.series(data.ctx, 'wind_gusts_10m', ''), w.date, w.from, w.to).filter(x => x != null);
-        const pv = R.windowVals(R.series(data.ctx, 'precipitation_probability', ''), w.date, w.from, w.to).filter(x => x != null);
         const parts = [];
         if (tR) parts.push(`טמפ׳ <b dir="ltr">${span(tR)}</b>`);
         else if (tv.length) parts.push(`טמפ׳ <b dir="ltr">${span([Math.min(...tv), Math.max(...tv)])}</b>`);
         if (aR) parts.push(`מורגש <b dir="ltr">${span(aR)}</b>`);
         if (gv.length) parts.push(`משבי רוח עד <b>${Math.round(Math.max(...gv))}</b> קמ״ש`);
-        if (pv.length) parts.push(`הסתברות גשם (תחזית משולבת) עד <b>${Math.round(Math.max(...pv))}%</b>`);
         ctxLine = parts.map(p => `<span>${p}</span>`).join('');
       }
 
@@ -284,6 +343,7 @@
           <div class="mname">${best.includes(r.m.id) ? '<span class="star" title="הכי מדויק כאן בימי מחלוקת, לפי לשונית מי מדויק?">★</span>' : ''}<span class="mpre">מודל </span>${R.esc(r.m.he)}</div>
           <div class="mcode">${R.esc(r.m.code)}</div>
           <div class="mval">${r.total == null ? '–' : R.fmtMM(r.total)}${r.partial && r.total != null ? '<sup title="חלק מהשעות מחוץ לטווח המודל">*</sup>' : ''}</div>
+          ${moved(r)}
           ${r.total == null ? '' : (t => t ? `<div class="mspread" title="בכמה מהשעות יורד גשם, וכמה מ״מ בממוצע בשעה שיורד בה">${t}</div>` : '')(R.spreadText(r.vals, true))}
           ${(() => {
             // The pill describes intensity: the rainiest single hour in the window, not the total above it.
@@ -327,14 +387,14 @@
           <span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם (≥${thr} מ״מ)${calib}</span>
         </div>
         ${warnBox}
-        <div class="mgrid">${cards}</div>
+        <div class="mgrid" style="--n:${rows.length <= 5 ? rows.length : Math.ceil(rows.length / 2)}">${cards}</div>
+        ${anyMoved ? `<p class="muted small starnote">▲▼ לעומת התחזית שראיתם כאן לפני ${agoText(data.ts - base.at)}.</p>` : ''}
         ${starNote}
+        ${bestSlot(w, wi, rows, wet, avail, thr)}
         ${imsLine}${gaugeLine}
-        ${ensRange(ens)}
-        ${ens.length ? `<div class="ens"><span class="muted">הסתברות גשם לפי אנסמבלים:</span>${ens.map(x =>
-          `<span class="ensb"><b>${Math.round(x.r.p * 100)}%</b> ${R.esc(x.e.code)} <small>(${x.r.n} ריצות)</small></span>`).join('')}</div>` : ''}
+        ${ensBlock(ens)}
         ${ctxLine ? `<div class="ctx">${ctxLine}</div>` : ''}
-        ${w.date <= R.addDays(R.todayStr(), 1) ? `<div class="ctx"><button type="button" class="btn ghost sm" data-btopen="${wi}">מה חזו לחלון הזה לפני כן? ←</button></div>` : ''}
+        <div class="ctx wacts">${R.watch ? (on => `<button type="button" class="btn ghost sm${on ? ' on' : ''}" data-watch="${wi}" aria-pressed="${on}">${on ? '🔔 מתריע על שינוי' : '🔕 התראה אם התחזית משתנה'}</button>`)(R.watch.has(w, R.state.loc)) : ''}${w.date <= R.addDays(R.todayStr(), 1) ? `<button type="button" class="btn ghost sm" data-btopen="${wi}">מה חזו לחלון הזה לפני כן? ←</button>` : ''}</div>
         <details class="hourly"${isOpen(wi) ? ' open' : ''}><summary>פירוט שעתי: גשם וטמפרטורה</summary>
           <div class="hview">${seg}<span class="muted small">${hView === 'rain' ? 'מ״מ לשעה' : 'מעלות צלזיוס'}</span></div>
           ${hView !== 'rain' && hours > 1 ? `<div class="hview">${R.legend(ms.map(m => ({ name: m.code, color: m.color })))}</div><div class="chartbox tchart" data-wi="${wi}" style="margin:0 12px 6px"></div>` : ''}

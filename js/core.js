@@ -28,7 +28,7 @@ window.R = window.R || {};
     { id: 'icon_seamless', he: 'גרמני', code: 'ICON EPS' }
   ];
   R.TRUTH_SOURCES = [
-    { id: 'ims_gauge', he: 'מד גשם של השמ״מ, ואם אין: ERA5', note: 'תחנת השירות המטאורולוגי הקרובה (עד 10 ק״מ). יש נתונים מספטמבר 2025; לפני כן, או בלי תחנה קרובה: ERA5 משולב' },
+    { id: 'ims_gauge', he: 'מד גשם של השמ״מ, ואם אין: ERA5', note: 'תחנת השירות המטאורולוגי הקרובה (עד 15 ק״מ). יש נתונים מספטמבר 2025; לפני כן, או בלי תחנה קרובה: ERA5 משולב' },
     { id: 'era5_seamless', he: 'ERA5 משולב', note: 'ניתוח חוזר של ECMWF, רזולוציה ~9–25 ק״מ, זמין בעיכוב של כ-5 ימים' },
     { id: 'era5', he: 'ERA5', note: 'ניתוח חוזר, רזולוציה ~25 ק״מ' },
     { id: 'era5_land', he: 'ERA5-Land', note: 'רזולוציה ~9 ק״מ' },
@@ -146,7 +146,7 @@ window.R = window.R || {};
   const q = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   const ll = loc => ({ latitude: loc.lat.toFixed(4), longitude: loc.lon.toFixed(4), timezone: R.TZ });
   /* ---------- Israel Meteorological Service (collected on our server; see server/ims-collect.py) ---------- */
-  const IMS_BASE = 'ims/', GAUGE_KM = 10;
+  const IMS_BASE = 'ims/', GAUGE_KM = 15;  // the gauge nearest a town is often 10–15 km away (Ramat HaSharon: Tel Aviv coast, 12 km)
   R.distKm = (a, b) => {
     const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
     const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
@@ -196,6 +196,17 @@ window.R = window.R || {};
         const n = nearest(idx.places, loc);
         const rid = n && n.km <= 15 ? wj.rid[n.s.lid] : null;
         return rid == null ? [] : wj.warnings.filter(w => w.regions.includes(rid));
+      } catch (e) { return null; }
+    },
+    /** The IMS forecast for each past day as it stood 1..7 days before (server: ims-collect.py leads), for the
+     *  nearest IMS town within 15 km: {place, km, from, rain(L, date, h)} or null. */
+    async leads(loc) {
+      try {
+        const idx = await R.fetchJSON(IMS_BASE + 'fc/index.json', { ttl: 30 * 60e3 });
+        const n = nearest(idx.places, loc);
+        if (!n || n.km > 15) return null;
+        const j = await R.fetchJSON(IMS_BASE + 'fc/leads/' + n.s.lid + '.json', { ttl: 30 * 60e3 });
+        return { place: n.s, km: n.km, from: j.from, rain: (L, date, h) => { const d = j.leads[L] && j.leads[L][date]; return d && h < 24 ? d[h] : null; } };
       } catch (e) { return null; }
     },
     /** IMS forecast for the nearest IMS town within 15 km: {place, km, issued, ser: {rain, temp, chance}} or null. */

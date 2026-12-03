@@ -124,7 +124,7 @@
       if (truthId === 'ims_gauge') {
         const gv = gauge ? R.windowVals(gauge.ser, date, from, to) : null, gt = gv ? R.sumVals(gv, true).total : null;
         if (gt != null) truth = { vals: gv, total: gt, src: `מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ). מקור הנתונים: השירות המטאורולוגי`, kind: 'obs' };
-        else truth.src = `ERA5 משולב (${gauge ? 'בתחנת ' + gauge.st.he + ' אין נתונים מלאים לשעות האלה' : 'אין תחנה של השמ״מ עד 10 ק״מ, או שאין עדיין נתונים'})`;
+        else truth.src = `ERA5 משולב (${gauge ? 'בתחנת ' + gauge.st.he + ' אין נתונים מלאים לשעות האלה' : 'אין תחנה של השמ״מ עד 15 ק״מ, או שאין עדיין נתונים'})`;
       }
       if (pending) {  // keep the hours measured so far for the hourly table, but no total and no verdict
         const gv = gauge ? R.windowVals(gauge.ser, date, from, to) : null;
@@ -138,7 +138,9 @@
         const l0 = ms.map(m => fc[m.id][0].total).filter(v => v != null).sort((a, b) => a - b);
         if (l0.length) {
           const med = l0.length % 2 ? l0[(l0.length - 1) / 2] : (l0[l0.length / 2 - 1] + l0[l0.length / 2]) / 2;
-          truth = { vals: truth.vals, total: med, src: 'קירוב: חציון תחזיות המודלים מאותו יום (נתוני אמת עדיין לא זמינים)', kind: 'proxy' };
+          // Not a truth: grading the models against their own median marks nearly all of them right. Keep it
+          // as a hint on the truth card only, with no verdict, no ranking and no ✓/✗.
+          truth = { vals: truth.vals, total: null, proxy: med, src: truth.src, kind: 'proxy' };
         }
       }
       truth.tvals = tvals; truth.avals = avals;
@@ -240,14 +242,15 @@
     out.innerHTML = `
       <div class="card truth ${tw == null ? '' : tw ? 'is-wet' : 'is-dry'}">
         <div><div class="muted">${R.esc(R.fullDate(date))} · ${R.range(from, to)} · ${R.esc(R.state.loc.name)}</div>
-          <div class="tbig">${pending ? 'החלון עוד לא נגמר' : truth.total == null ? 'אין נתוני אמת' : tw ? 'ירד גשם' : 'נשאר יבש'}
+          <div class="tbig">${pending ? 'החלון עוד לא נגמר' : truth.total == null ? 'אין עדיין נתוני אמת' : tw ? 'ירד גשם' : 'נשאר יבש'}
             ${truth.total != null ? `<span>${R.fmtMM(truth.total)} מ״מ</span>` : ''}</div>
           <div class="muted small">${pending
             ? (truth.sofar != null ? `נמדד עד עכשיו: <b>${R.fmtMM(truth.sofar)} מ״מ</b> · ${R.esc(truth.src)}` : 'כאן רואים איך התחזית לחלון השתנתה עד עכשיו. מי צדק יתברר אחרי שהחלון ייגמר.')
             : `מקור: ${R.esc(truth.src || '–')}`} · סף גשם ${thr} מ״מ לחלון</div></div>
       </div>
-      ${truth.total == null && !pending ? `<p class="note">אין נתוני אמת לתאריך הזה. הזינו ידנית כמה גשם ירד (שדה ״כמות בפועל״) כדי לסמן מי צדק.</p>` : ''}
-      ${truth.kind === 'proxy' ? `<p class="note">שימו לב: ללא נתוני תצפית, התוצאה ״ביום עצמו״ כמעט תמיד תיראה נכונה. השוואת הימים שלפני עדיין משמעותית.</p>` : ''}
+      ${truth.total == null && !pending ? `<p class="note">${truth.kind === 'proxy'
+        ? `לשעות האלה אין עדיין מדידה: אין מד גשם קרוב עם נתונים מלאים, ו-ERA5 מתעדכן בעיכוב של כ-5 ימים. בתחזיות של אותו יום, חציון המודלים היה <b>${R.fmtMM(truth.proxy)} מ״מ</b>, אבל זו לא מדידה, ולכן אין כאן סימוני ✓/✗. `
+        : 'אין נתוני אמת לתאריך הזה. '}כדי לסמן מי צדק, הזינו ידנית כמה גשם ירד (שדה ״כמות שנמדדה״).</p>` : ''}
       ${stale.length ? `<p class="note">ב${R.esc(stale.join(', '))}: חלק מהתחזיות הקודמות זהות שעה-שעה לריצה ישנה יותר, כלומר הארכיון של Open-Meteo עוד לא עודכן בריצות החדשות. הן מסומנות ב-– ולא נספרות.</p>` : ''}
       ${errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(errs.join(' · '))}</p>` : ''}
 
@@ -312,7 +315,7 @@
     R.$('#bt-temp').innerHTML = `
       <p>${has ? `בפועל: <b>ממוצע ${R.fmtT(R.mean(av))}</b>, בין <span dir="ltr">${R.fmtT(Math.min(...av))}</span> ל-<span dir="ltr">${R.fmtT(Math.max(...av))}</span>
         <span class="muted small">(${R.esc(truth.tsrc)})</span>`
-        : '<span class="muted">אין עדיין נתוני אמת לטמפרטורה בתאריך הזה: ERA5 מתעדכן בעיכוב של כ-5 ימים, ואין תחנה של השמ״מ עד 10 ק״מ עם נתונים לשעות האלה. מוצגות רק התחזיות.</span>'}</p>
+        : '<span class="muted">אין עדיין נתוני אמת לטמפרטורה בתאריך הזה: ERA5 מתעדכן בעיכוב של כ-5 ימים, ואין תחנה של השמ״מ עד 15 ק״מ עם נתונים לשעות האלה. מוצגות רק התחזיות.</span>'}</p>
       ${best ? `<p class="small">הכי קרוב בתחזית מיום לפני: <b>${R.esc(best.m.he)}</b> <small>${R.esc(best.m.code)}</small>, עם סטייה ממוצעת של ${best.e.toFixed(1)}° לשעה.</p>` : ''}
       <div class="scroll"><table class="htable bt">
         <thead><tr><th>מתי פורסם</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}</tr></thead>

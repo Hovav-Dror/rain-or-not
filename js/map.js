@@ -37,7 +37,10 @@
   const KINNERET = [[32.905, 35.6], [32.87, 35.65], [32.8, 35.645], [32.72, 35.6], [32.71, 35.575], [32.79, 35.52], [32.86, 35.535]];
   const DEAD_SEA = [[31.77, 35.56], [31.7, 35.47], [31.55, 35.4], [31.45, 35.39], [31.25, 35.4], [31.08, 35.43], [31.1, 35.46], [31.27, 35.45],
     [31.4, 35.53], [31.55, 35.58], [31.7, 35.59]];
-  const TOWNS = [['חיפה', 32.79, 34.99], ['תל אביב', 32.08, 34.78], ['ירושלים', 31.77, 35.21], ['באר שבע', 31.25, 34.79], ['אילת', 29.56, 34.95], ['טבריה', 32.79, 35.53, 1]];  // 1: label east of the dot
+  // [name, lat, lon, east, minor]: east = label east of the dot; minor = only on a large map (one map, not the grid of six)
+  const TOWNS = [['חיפה', 32.79, 34.99], ['תל אביב', 32.08, 34.78], ['ירושלים', 31.77, 35.21], ['באר שבע', 31.25, 34.79], ['אילת', 29.56, 34.95], ['טבריה', 32.79, 35.53, 1],
+    ['נהריה', 33.01, 35.1, 1, 1], ['קריית שמונה', 33.21, 35.57, 1, 1], ['צפת', 32.96, 35.5, 1, 1], ['עפולה', 32.61, 35.29, 1, 1], ['נתניה', 32.32, 34.86, 0, 1],
+    ['אשדוד', 31.8, 34.65, 0, 1], ['אשקלון', 31.67, 34.57, 0, 1], ['ערד', 31.26, 35.21, 1, 1], ['דימונה', 31.07, 35.03, 1, 1], ['מצפה רמון', 30.61, 34.8, 1, 1]];
 
   M.init = function () {
     const css = getComputedStyle(document.documentElement);
@@ -278,7 +281,9 @@
     const P = R.state.loc;
     const near = (la, lo) => !small && P && P.name && Math.hypot(X(lo) - X(P.lon), Y(la) - Y(P.lat)) < 30;
     g.font = `${small ? 9 : 11}px Heebo, sans-serif`; g.textAlign = 'right'; g.direction = 'rtl';
-    for (const [name, la, lo, east] of TOWNS) {
+    const big = W >= 260;
+    for (const [name, la, lo, east, minor] of TOWNS) {
+      if (minor && !big) continue;
       g.fillStyle = 'rgba(226,232,240,.9)'; g.beginPath(); g.arc(X(lo), Y(la), 1.6, 0, 7); g.fill();
       if (small && (name === 'טבריה' || name === 'אילת')) continue;
       if (near(la, lo)) continue;   // the chosen place's own label goes there

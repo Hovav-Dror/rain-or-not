@@ -15,6 +15,11 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - ★ marks the model that was most accurate at this location (after running the stats tab),
   plus historical calibration: "when 3/5 predicted rain here, it rained X% of the time"
 - Optional extra models (UKMO, JMA, ECMWF AIFS), configurable rain threshold, shareable URL
+- "Driest stretch": when it rains in the window, the same-length hours that day with the fewest wet models, one tap to move there
+- ▲▼ per model against the forecast this browser saw 3–30 hours earlier (kept in localStorage, no extra requests)
+- Watch a window: a notification when its verdict level changes (dry … wet). Checked on every visit by the service
+  worker, and in the background via Periodic Background Sync where available (installed app, Chrome/Android).
+  There is no push server, so iPhone gets the change only when the app is opened.
 
 **בדיעבד (Hindcast)** — pick a past date & hours:
 - What each model predicted 0–7 days before (Open-Meteo Previous Runs API) vs. what actually fell
@@ -27,6 +32,8 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - Agreement histogram + calibration: when k of 5 models predict rain, how often did it rain
 - Accuracy vs lead time (contested accuracy, CSI, POD, FAR, MAE), full metrics table, pairwise agreement matrix
 - List of contested days → click to open that day in the hindcast tab
+- IMS forecast as a separate row (from `ims/fc/leads/`), scored on the same days; it does not change which days are contested, the vote or the ★
+- Hindcast without any measurement yet (no gauge, ERA5 not out): no ✓/✗ and no ranking; the model median is only mentioned
 
 ## Run
 Open `index.html` in a browser, or serve the folder (`python3 -m http.server`).
@@ -38,9 +45,11 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 `server/ims-collect.py` runs from cron on the server (installed by `tools/deploy.sh` into `~/weather-ims`) and writes to
 `/srv/static/weather-data/public`, which each release links as `ims/`:
 - `obs` (every 20 min): IMS rain gauges from the open 10-minute feed, kept as hourly totals per station; earlier hours (from Sep 2025) come from the IMS API backfill.
-  The hindcast and stats tabs use the nearest gauge within 10 km as "actual" when the window is complete, else ERA5.
+  The hindcast and stats tabs use the nearest gauge within 15 km as "actual" when the window is complete, else ERA5.
 - `fc` (every 3 h): the IMS hourly forecast per town (the feed behind ims.gov.il city pages), shown beside the models
-  but not ranked; every run is archived in `weather-data/archive/` so IMS can be scored later.
+  but not counted in the vote; every run is archived in `weather-data/archive/`, and each fc run then rebuilds
+  `public/fc/leads/<lid>.json` (each day's IMS forecast as it stood 1–7 days before), which the stats tab scores.
+  `python3 ims-collect.py leads` rebuilds it by hand.
 
 - `warn` (with every `obs` run): IMS warnings still in force, and each IMS town's warning region, into `public/warn.json`.
   The forecast tab shows the warnings for the region of the nearest IMS town (within 15 km) that overlap each window.
@@ -72,7 +81,7 @@ Data: Israel Meteorological Service, credited on the site as their terms require
 Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 
 ## Caveats
-- "Actual" rain is an IMS gauge when one is within 10 km with complete data (from Sep 2025), otherwise ERA5 reanalysis
+- "Actual" rain is an IMS gauge when one is within 15 km with complete data (from Sep 2025), otherwise ERA5 reanalysis
   (~9–25 km grid, ~5-day delay); local showers can be missed.
   IFS analysis is sharper but may favour ECMWF.
 - "N days before" = the run available 24·N hours before each hour in the window.

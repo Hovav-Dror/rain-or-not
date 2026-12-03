@@ -50,7 +50,7 @@
     const thr = R.$('#set-thr');
     thr.value = String(R.settings.threshold);
     thr.addEventListener('change', () => {
-      R.settings.threshold = +thr.value; R.saveSettings();
+      R.settings.threshold = +thr.value; R.saveSettings(); R.watch.sync();
       R.forecast.rerender(); R.backtest.rerender(); R.stats.rerender();
     });
     R.$('#set-extra').innerHTML = R.EXTRA_MODELS.map(m =>
@@ -134,7 +134,16 @@
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
     R.go(u.tab || 'forecast');
     R.onLoc(() => R.syncURL());
+    // Returning visitors get a short header (and a folded place card, see places.js).
+    document.body.classList.toggle('returning', !!R.store.get('seen', false));
+    R.store.set('seen', true);
+    R.$('#fc-edit-win').addEventListener('click', () => {
+      const c = R.$('#win-card');
+      c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const f = c.querySelector('select'); if (f) f.focus({ preventScroll: true });
+    });
     initInstall();
     initUpdates();
+    R.watch.init();
   });
 })(window.R);

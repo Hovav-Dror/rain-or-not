@@ -313,3 +313,50 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .mapgrid .mapp:hover{border-color:var(--line2)}
 .mapone .mapp canvas{margin:0 auto}
 @media (max-width:700px){.mapgrid{grid-template-columns:repeat(3,1fr);gap:6px}.mapp{padding:4px}.mapp figcaption{font-size:12px}}
+/* stats: loading progress */
+.state.prog{flex-direction:column;align-items:stretch;gap:10px;text-align:center}
+.prog-top{display:flex;gap:10px;align-items:center;justify-content:center}
+.prog .bar{background:var(--line2)}
+.prog .bar i{transition:width .3s}
+.prog-list{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:center;font-size:13px}
+.prog-list .ok{color:#86efac}
+/* place card: one line ("📍 place · region  [change]"); the search, buttons and settings open below it */
+.loc-mini{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.loc-mini>span{font-size:16px}
+#loc-card:not(.collapsed) .loc-mini{margin-bottom:12px}
+#loc-card.collapsed{padding-block:10px}
+#loc-card.collapsed .lf{display:none}
+#loc-card.collapsed .favs{margin-top:8px}
+/* returning visitors: the tagline is known, keep the forecast close to the top */
+body.returning .hero .sub{display:none}
+body.returning .hero{padding-block:18px 16px}
+/* model cards: all in one row up to five models, two even rows beyond that (set per card as --n) */
+.mgrid{grid-template-columns:repeat(var(--n,5),minmax(0,1fr))}
+@media (max-width:700px){
+  .hero{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;padding:16px 16px 14px}
+  .logo{margin:0;width:38px;height:38px;border-radius:11px}
+  .logo svg{width:30px;height:20px}
+  .hero h1{font-size:26px}
+  .hero .sub{flex-basis:100%;margin-top:6px;font-size:14px}
+  body.returning .hero{padding-block:10px}
+  body.returning .hero h1{font-size:21px}
+  body.returning .logo{width:30px;height:30px}
+  .mgrid{grid-template-columns:repeat(var(--n,5),minmax(0,1fr));gap:4px;padding:8px 6px}
+  .mcard{padding:8px 1px}
+  .mcard .pill small{display:none}
+  .mcard .pill{padding:2px 2px}
+  .mval{font-size:18px}
+  .mspread{font-size:10.5px}
+  .sec-h{margin-top:6px}
+  .upd{gap:6px}
+}
+.ens .ens-t{font-weight:700}
+.ens .ens-br{flex-basis:100%;height:0}
+.ens .wetc{color:#7fb2ff}
+.ens .imsnote{flex-basis:100%}
+/* forecast: trend arrows, the driest stretch, window actions */
+.mtrend{font-size:11px;font-weight:700;margin:-2px 0 4px}
+.mtrend.up{color:#7fb2ff}.mtrend.down{color:#86efac}
+.best{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:10px 18px;border-top:1px solid var(--line);font-size:14px;background:#122a1d55}
+.wacts{gap:8px}
+.wacts .btn.on{border-color:var(--acc);color:#bfdbfe}

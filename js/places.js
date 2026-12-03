@@ -22,13 +22,28 @@
   ];
 
   R.initPlaces = function () {
-    const input = R.$('#loc-q'), list = R.$('#loc-list'), cur = R.$('#loc-cur');
+    const input = R.$('#loc-q'), list = R.$('#loc-list'), cur = R.$('#loc-mini-t');
     const showCur = () => {
       const l = R.state.loc;
-      cur.innerHTML = `נבחר: <b>${R.esc(l.name)}</b>${l.region ? ' · ' + R.esc(l.region) : ''}`;
+      cur.innerHTML = `<b>${R.esc(l.name)}</b>${l.region ? ' · ' + R.esc(l.region) : ''}`;
     };
     showCur();
     R.onLoc(showCur);
+    /* The place card folds to one line once the user knows the site (second visit on), so on a phone the
+     * forecast is near the top. First visit: open, so the search is the first thing seen. */
+    const card = R.$('#loc-card'), edit = R.$('#loc-edit');
+    const fold = c => {
+      card.classList.toggle('collapsed', c);
+      edit.setAttribute('aria-expanded', String(!c));
+      edit.textContent = c ? 'שינוי מקום והגדרות' : 'סגירה';
+    };
+    fold(!!R.store.get('seen', false));
+    edit.addEventListener('click', () => {
+      const open = card.classList.contains('collapsed');
+      fold(!open);
+      if (open) input.focus();
+    });
+    R.onLoc(() => { if (R.store.get('seen', false)) fold(true); });
 
     let results = [], active = -1, timer = null, seq = 0;
     const close = () => { list.hidden = true; active = -1; input.setAttribute('aria-expanded', 'false'); };
