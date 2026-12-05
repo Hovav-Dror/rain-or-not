@@ -419,3 +419,26 @@ body.returning .hero{padding-block:18px 16px}
   .fc-top{margin-top:8px}
 }
 @media (max-width:700px){.fc-top #fc-updated{display:none}}
+
+/* Forecast redesign 2: day chips with chance and temperatures, "now" line, reality check, per-hour table */
+.chip.dchip{display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:12px;padding:5px 10px;min-width:58px;line-height:1.25}
+.chip.dchip b{font-weight:600;font-size:13px}
+.chip.dchip .dp{font-size:13px}.chip.dchip .dt{font-size:12px;color:var(--mute)}
+.chip.dchip .dp.wetc{color:#93c5fd}
+.chip.dchip.on .dt,.chip.dchip.on .dp.wetc{color:#fff}
+.nowb{display:flex;align-items:center;gap:12px;margin:6px 0 4px}
+.nowt{font-size:44px;font-weight:300;line-height:1;font-variant-numeric:tabular-nums}
+.nowb>div:last-child{display:flex;flex-direction:column;gap:2px}
+.nowb .nows{font-size:18px;font-weight:600}.nowb .nows small{font-size:13px;font-weight:400;color:var(--mute)}
+.reality{margin:10px 0 4px;padding:8px 10px;border:1px solid #f59e0b55;background:#f59e0b14;border-radius:10px;font-size:13px;color:#fcd34d}
+.imsdiff{margin:6px 0 0;font-size:14px;color:#fcd34d}
+.ptable{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.ptable th,.ptable td{padding:5px 8px;text-align:right;white-space:nowrap;border-top:1px solid var(--panel2)}
+.ptable thead th{font-size:11px;color:var(--mute);font-weight:500;border-top:none;line-height:1.3}
+.ptable tbody th{font-weight:500;color:var(--mute)}
+.ptable .sl{color:var(--mute);font-size:12px}
+.pbar{display:inline-block;width:64px;height:8px;background:var(--i0);border-radius:4px;vertical-align:middle;margin-inline-end:6px;overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--acc);border-radius:4px}
+.c-i0,.c-na{color:var(--mute)}.c-i1{color:var(--i1)}.c-i2{color:#60a5fa}.c-i3{color:var(--i3)}.c-i4{color:var(--i4)}
+.plegend{padding:4px 18px 10px;margin:0}
+.why>.htitle{display:flex;gap:8px;align-items:baseline;padding:10px 14px 4px}

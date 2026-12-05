@@ -6,7 +6,7 @@
   let windows = [];
   let mode = 'days';   // days | custom
   let dayIdx = 0;      // days mode: which day is shown in full (0 = today)
-  const NDAYS = 3;
+  const NDAYS = 7;
   let data = null, loadedFor = null, loading = null;
   let hView = 'rain'; // hourly detail view: rain | temp | feel
   const HVIEWS = { rain: 'גשם', temp: 'טמפרטורה', feel: 'מורגש' };
@@ -75,7 +75,10 @@
   function renderDays() {
     const chips = Array.from({ length: NDAYS }, (_, i) => {
       const on = mode === 'days' && i === dayIdx;
-      return `<button type="button" class="chip${on ? ' on' : ''}" data-day="${i}" aria-pressed="${on}">${R.esc(R.dayLabel(R.addDays(R.todayStr(), i)).split(' · ')[0])}</button>`;
+      const name = R.esc(R.dayLabel(R.addDays(R.todayStr(), i)).split(' · ')[0]);
+      const st = data ? dayStats(i) : null;
+      const inner = st ? `<b>${name}</b><span class="dp ${st.p >= 50 ? 'wetc' : ''}">${st.p == null ? '–' : st.p + '%'}</span><span class="dt" dir="ltr">${st.hi == null ? '' : `${Math.round(st.hi)}°/${Math.round(st.lo)}°`}</span>` : name;
+      return `<button type="button" class="chip${st ? ' dchip' : ''}${on ? ' on' : ''}" data-day="${i}" aria-pressed="${on}"${st && st.p != null ? ` title="${st.p}% מהריצות צופות ${R.fmtMM(R.settings.threshold)} מ״מ או יותר${i === 0 ? ' מעכשיו עד חצות' : ''}"` : ''}>${inner}</button>`;
     }).join('') + `<button type="button" class="chip${mode === 'custom' ? ' on' : ''}" data-custom aria-pressed="${mode === 'custom'}">+ שעות משלי</button>`;
     R.$('#fc-days').innerHTML = chips;
     R.$('#win-card').hidden = mode !== 'custom';
@@ -248,6 +251,130 @@
     return `<div class="ens">${probs}${amt}<span class="muted small imsnote">כל מרכז חיזוי מריץ את המודל עשרות פעמים, כל פעם ממצב התחלתי מעט שונה. ההסתברות היא אחוז הריצות שצופות גשם בחלון${amt ? ', ו״בדרך כלל״ הוא הטווח של 80% מהריצות' : ''}.</span></div>`;
   }
 
+  /* ---------- per hour, from all ensemble members pooled ----------
+   * ECMWF ENS and GEFS give 3-hour totals (Open-Meteo spreads them evenly over the hours), ICON EPS gives hours.
+   * "Not dry" = at least 0.1 mm in the hour. Typical = the median of the members that have rain in that hour,
+   * peak = what 1 member in 10 of those gives or more. */
+  const NOT_DRY = 0.1;
+  function members() {
+    if (data._mem) return data._mem;
+    const out = [];
+    R.ENSEMBLES.forEach(e => {
+      const json = data.ens[e.id];
+      if (!json || json._error || !json.hourly) return;
+      const re = new RegExp('^precipitation(_member\\d+)?(_' + e.id + ')?$');
+      Object.keys(json.hourly).filter(k => re.test(k)).forEach(k => out.push(R.series(json, k, '__none__')));
+    });
+    return (data._mem = out);
+  }
+  const quant = (a, f) => { const v = a.slice().sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.floor(f * v.length))] : null; };
+  /** {p (0..100), typ, peak, src} for each hour of the window; the deterministic models when the ensembles are out. */
+  function hourStats(w, rows) {
+    const mem = members();
+    return Array.from({ length: w.to - w.from }, (_, i) => {
+      const h = w.from + i;
+      let vals = mem.map(s => s.get(w.date, h)).filter(x => x != null), src = 'ens';
+      if (vals.length < 20) { vals = rows.map(r => r.vals[i]).filter(x => x != null); src = 'models'; }
+      if (!vals.length) return { p: null, typ: null, peak: null, src };
+      const wet = vals.filter(x => x >= NOT_DRY);
+      return { p: Math.round(100 * wet.length / vals.length), typ: wet.length ? R.median(wet) : 0,
+        peak: wet.length ? (src === 'ens' ? quant(wet, 0.9) : Math.max(...wet)) : 0, src, n: vals.length };
+    });
+  }
+  /** For a day chip: % of ensemble members with at least the rain threshold that day (today: from now), and the
+   *  models' median high and low. */
+  function dayStats(i) {
+    if (!data._days) data._days = {};
+    if (data._days[i]) return data._days[i];
+    const w = dayWin(i);
+    const ens = R.ENSEMBLES.map(e => ensembleProb(data.ens[e.id], e.id, w)).filter(Boolean);
+    const n = ens.reduce((a, r) => a + r.n, 0);
+    const T = [];
+    for (let h = 0; h < 24; h++) {
+      T.push(R.median(R.activeModels().map(m => { const j = data.models[m.id]; return j && !j._error ? R.series(j, 'temperature_2m', m.id).get(w.date, h) : null; })));
+    }
+    const tv = T.filter(x => x != null);
+    return (data._days[i] = { p: n ? Math.round(100 * ens.reduce((a, r) => a + r.p * r.n, 0) / n) : null,
+      hi: tv.length ? Math.max(...tv) : null, lo: tv.length ? Math.min(...tv) : null });
+  }
+
+  /** The table under the sentence: for each hour the chance it isn't dry, typical and peak rain, temperature. */
+  function hourTable(w, st, medT, medA) {
+    const anyEns = st.some(x => x.src === 'ens');
+    const rows = st.map((x, i) => {
+      const amt = x.p == null ? '–' : x.p < 5 ? '<span class="muted">–</span>'
+        : `<b class="c-${R.iClass(x.typ)}">${R.fmtMM(x.typ)}</b><span class="sl"> / </span><span class="c-${R.iClass(x.peak)}">${R.fmtMM(x.peak)}</span>`;
+      return `<tr><th>${R.hh(w.from + i)}</th>` +
+        `<td>${x.p == null ? '–' : `<span class="pbar"><i style="width:${x.p}%"></i></span><b>${x.p}%</b>`}</td>` +
+        `<td>${amt}</td><td><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"> (<span dir="ltr">${R.fmtT(medA[i])}</span>)</span></td></tr>`;
+    }).join('');
+    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th>סיכוי שלא יהיה יבש</th><th>אופייני / שיא<br><small>מ״מ בשעה</small></th><th>טמפ׳<br><small>(מורגש)</small></th></tr></thead><tbody>${rows}</tbody></table></div>` +
+      `<p class="muted small plegend">${anyEns
+        ? `לפי ${st.find(x => x.src === 'ens').n} ריצות אנסמבל. "אופייני" הוא החציון של הריצות שבהן יורד גשם באותה שעה, ו"שיא" הוא מה שריצה אחת מכל עשר כאלה צופה או יותר. האנסמבל האירופי והאמריקאי נותנים סכום ל-3 שעות, שמחולק שווה בין השעות.`
+        : 'לפי המודלים (האנסמבלים לא זמינים): הסיכוי הוא כמה מהמודלים צופים גשם, "שיא" הוא המודל הגשום ביותר.'}</p>`;
+  }
+
+  /** Today only: what the nearest gauge says now, and when it last rained. */
+  function nowBlock(w, medT, medA) {
+    const G = data.gauge, N = G && G.now;
+    const t = N && N.t != null ? N.t : medT[0], f = N && N.f != null ? N.f : medA[0];
+    let state = '', note = '', src;
+    if (G && N) {
+      if (N.r60 != null && N.r60 >= NOT_DRY) state = `יורד גשם <small>(${R.fmtMM(N.r60)} מ״מ בשעה האחרונה)</small>`;
+      else {
+        state = 'יבש עכשיו';
+        // The last hour with rain, up to two days back.
+        const nh = R.nowHour();
+        for (let k = 1; k <= 48; k++) {
+          const hAbs = nh - k, date = R.addDays(R.todayStr(), Math.floor(hAbs / 24)), h = ((hAbs % 24) + 24) % 24;
+          const v = G.ser.get(date, h);
+          if (v != null && v >= NOT_DRY) {
+            const day = date === R.todayStr() ? '' : R.dayLabel(date).split(' · ')[0] + ' ';
+            note = `הגשם האחרון: עד ${day}${R.hh(h + 1)}`; break;
+          }
+          if (k === 48) note = 'לא ירד גשם ביומיים האחרונים';
+        }
+      }
+      src = `מד הגשם ב${R.esc(G.st.he)}${G.km >= 1.5 ? ` (${Math.round(G.km)} ק״מ)` : ''}, ${N.at.slice(11, 16)}`;
+    } else src = 'טמפרטורה לפי המודלים';
+    return `<div class="nowb"><div class="nowt" dir="ltr">${R.fmtT(t)}</div><div><b class="nows">${state || 'עכשיו'}</b>` +
+      `<span class="small">מורגש <span dir="ltr">${R.fmtT(f)}</span>${note ? ' · ' + note : ''}</span><span class="muted small">${src}</span></div></div>`;
+  }
+
+  /** Today only: the models against the gauge in the last two hours. When most models had rain there and the
+   *  gauge stayed dry (or the reverse), the coming hours are less certain than the models' agreement says. */
+  function realityCheck(rows) {
+    const G = data.gauge; if (!G) return '';
+    const nh = R.nowHour(), today = R.todayStr(), hs = [nh - 2, nh - 1].filter(h => h >= 0 && G.ser.get(today, h) != null);
+    if (!hs.length) return '';
+    const g = hs.reduce((a, h) => a + G.ser.get(today, h), 0);
+    const mod = rows.filter(r => r.ser).map(r => hs.reduce((a, h) => a + (r.ser.get(today, h) || 0), 0));
+    if (!mod.length) return '';
+    const wetM = mod.filter(x => x >= 0.3).length, rng = R.range(hs[0], hs[hs.length - 1] + 1);
+    const nowWet = G.now && G.now.r60 != null && G.now.r60 >= NOT_DRY;
+    if (wetM >= Math.ceil(mod.length / 2) && g < NOT_DRY && !nowWet)
+      return `<div class="reality">⚠ ${wetM} מתוך ${mod.length} המודלים צפו גשם ב-${rng}, ובמד הגשם ב${R.esc(G.st.he)} לא ירד. ייתכן שהם מאחרים או מגזימים, אז השעות הקרובות פחות ודאיות ממה שנראה כאן.</div>`;
+    if (wetM === 0 && (g >= 0.5 || (G.now && G.now.r60 >= 0.5)))
+      return `<div class="reality">⚠ במד הגשם ב${R.esc(G.st.he)} ירד גשם (${R.fmtMM(Math.max(g, (G.now && G.now.r60) || 0))} מ״מ), אבל אף מודל לא צפה גשם ב-${rng}. ייתכן שהשעות הקרובות גשומות יותר ממה שנראה כאן.</div>`;
+    return '';
+  }
+
+  /** When the IMS forecast has clearly more rain than the models in some hours, say so under the sentence
+   *  (it stays out of the vote; this only points at it). */
+  function imsDiff(w, md) {
+    const I = data.ims; if (!I) return '';
+    let best = null, cur = null;
+    for (let i = 0; i < md.length; i++) {
+      const x = I.ser.rain.get(w.date, w.from + i);
+      const more = x != null && x >= 1 && (md[i] == null || md[i] < 0.3 || x >= 3 * md[i]);
+      if (more) { cur = cur || { a: i, peak: 0 }; cur.b = i; cur.peak = Math.max(cur.peak, x); }
+      else if (cur) { if (!best || cur.b - cur.a > best.b - best.a) best = cur; cur = null; }
+    }
+    if (cur && (!best || cur.b - cur.a > best.b - best.a)) best = cur;
+    if (!best || best.b - best.a < 1) return '';
+    return `<p class="imsdiff">השירות המטאורולוגי צופה יותר גשם ב-${R.range(w.from + best.a, w.from + best.b + 1)} (עד ${R.fmtMM(best.peak)} מ״מ בשעה, ${R.iLabel(best.peak)}).</p>`;
+  }
+
   function verdict(wet, avail) {
     if (!avail) return { cls: 'v-na', t: 'אין נתונים' };
     const r = wet / avail;
@@ -292,6 +419,7 @@
     R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
     R.$('#fc-refresh').title = data ? 'רענון (עודכן ' + data.at + ')' : 'רענון';
     if (!data) return;
+    renderDays();
     const ms = R.activeModels();
     // Keep the hourly sections the user opened open across re-renders.
     // Hourly detail: open by default; closing it is remembered. A card already on screen keeps its own state.
@@ -479,16 +607,21 @@
       <article class="card wcard" data-wi="${wi}" data-k="${cardKey(w)}">
         <header class="wc-head">
           <p class="muted wc-label">${label}</p>
+          ${w.today ? nowBlock(w, medT, medA) : ''}
+          ${w.today ? realityCheck(rows) : ''}
           <h3 class="wc-sum ${v.cls}">${sent}</h3>
+          ${imsDiff(w, md)}
         </header>
         <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}${calib}${since}</span></div>
         ${tLine ? `<div class="tline">${tLine}</div>` : ''}
         ${warnBox}
         ${mode === 'custom' ? bestSlot(w, wi, rows, wet, avail, thr) : ''}
-        <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">כל משבצת = מודל אחד</span></summary>
-          ${grid}
+        <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">סיכוי, כמות וטמפרטורה</span></summary>
+          ${hourTable(w, hourStats(w, rows), medT, medA)}
         </details>
         <details class="why"${why.has(cardKey(w)) ? ' open' : ''}><summary>למה? כל מודל, אנסמבל, השמ״מ ומד הגשם</summary>
+          <div class="htitle"><b>כל מודל לפי שעה</b><span class="muted small">כל משבצת = מודל אחד</span></div>
+          ${grid}
           <div class="mgrid" style="--n:${rows.length <= 5 ? rows.length : Math.ceil(rows.length / 2)}">${cards}</div>
           ${anyMoved ? `<p class="muted small starnote">▲▼ לעומת התחזית שראיתם כאן לפני ${agoText(data.ts - base.at)}.</p>` : ''}
           ${starNote}

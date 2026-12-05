@@ -141,7 +141,7 @@ def merge(path, hours, fill_only=False, replace=()):
             arr.extend([None] * (i + 1 - len(arr)))
             if fill_only and arr[i] is not None and hk not in replace: continue
             arr[i] = v
-    n = max(len(v) for k, v in cur.items() if k != 'start')
+    n = max(len(cur[k]) for k in ('rain', 'temp', 'feel') if k in cur)
     for k in ('rain', 'temp', 'feel'):
         if k in cur: cur[k].extend([None] * (n - len(cur[k])))
     lead = next((i for i in range(n) if any(cur[k][i] is not None for k in ('rain', 'temp', 'feel') if k in cur)), 0)
@@ -153,13 +153,32 @@ def merge(path, hours, fill_only=False, replace=()):
     return cur
 
 
-def hour_values(slots):
+def hour_values(slots, partial=False):
     """Six 10-minute slots {'0'..'5': {'r', 't', 'f'}} -> one hour: rain total only if all six arrived,
     temperature and apparent temperature at the end of the hour. A negative value is an IMS error code, so that
-    hour gets no rain total."""
-    ok = len(slots) == 6 and all(v['r'] is not None and v['r'] >= 0 for v in slots.values())  # IMS error codes are negative (-9999)
-    return {'rain': round(sum(v['r'] for v in slots.values()), 2) if ok else None,
-            'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}
+    hour gets no rain total.
+    partial (the live feed, while the hour is still arriving or when slots went missing): rain that already fell
+    proves the hour wet, so it gets the total so far (a lower bound); a dry hour needs at least five slots.
+    The live run rewrites each hour as more slots arrive, so the full total replaces it."""
+    vals = [v['r'] for v in slots.values()]
+    valid = all(r is not None and r >= 0 for r in vals)  # IMS error codes are negative (-9999)
+    tot = round(sum(vals), 2) if valid and vals else None
+    if len(slots) == 6 or tot is None: rain = tot if len(slots) == 6 else None
+    elif partial and (tot >= 0.1 or len(slots) >= 5): rain = tot
+    else: rain = None
+    return {'rain': rain, 'temp': slots.get('5', {}).get('t'), 'feel': slots.get('5', {}).get('f')}
+
+
+def now_values(hours):
+    """The station's latest 10-minute reading and the rain of the last hour, from {hour key: slots}:
+    {'at': local time of the reading's end, 't', 'f', 'r60'} (r60 counts only slots that arrived)."""
+    flat = sorted((dt.datetime.strptime(hk, '%Y-%m-%dT%H').replace(tzinfo=dt.timezone.utc) + dt.timedelta(minutes=10 * int(k)), v)
+                  for hk, sl in hours.items() for k, v in sl.items() if isinstance(v, dict))
+    if not flat: return None
+    last_t, last = flat[-1]
+    rec = [v['r'] for t, v in flat if t > last_t - dt.timedelta(minutes=60) and v.get('r') is not None and v['r'] >= 0]
+    end = (last_t + dt.timedelta(minutes=10)).astimezone(JERUSALEM)
+    return {'at': end.strftime('%Y-%m-%dT%H:%M'), 't': last.get('t'), 'f': last.get('f'), 'r60': round(sum(rec), 2) if rec else None}
 
 
 def _obs(root):
@@ -189,7 +208,9 @@ def _obs(root):
         if i in stations: stations[i]['irregular'] = True  # the site skips these as "actual" rain
     for stn, hours in touched.items():
         cur = merge(f'{DATA}/public/obs/{stn}.json', {hk: hour_values(
-            {k: (v if isinstance(v, dict) else {'r': v}) for k, v in raw[stn][hk].items()}) for hk in hours})
+            {k: (v if isinstance(v, dict) else {'r': v}) for k, v in raw[stn][hk].items()}, partial=True) for hk in hours})
+        nv = now_values(raw[stn])
+        if cur is not None and nv: cur['now'] = nv; save(f'{DATA}/public/obs/{stn}.json', cur)
         s = stations.get(int(stn))
         if s is not None and 'from' not in s: s['from'] = cur['start']
     save(f'{DATA}/public/stations.json', sorted(stations.values(), key=lambda s: s['id']))

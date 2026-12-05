@@ -184,7 +184,9 @@ window.R = window.R || {};
           const v = arr[Math.round((Date.parse(k + ':00:00Z') - t0) / 36e5)];
           return v == null || v < min ? null : v;
         } });
-        return { st: n.s, km: n.km, ser: mk(j.rain, 1, 0), tser: mk(j.temp, 0, -90), fser: mk(j.feel, 0, -90) };
+        // The latest 10-minute reading (collector: now_values), only while it is fresh.
+        const now = j.now && j.now.at && Date.now() - R.localToUTC(j.now.at.slice(0, 10), +j.now.at.slice(11, 13)).getTime() - (+j.now.at.slice(14, 16)) * 6e4 < 75 * 6e4 ? j.now : null;
+        return { st: n.s, km: n.km, now, ser: mk(j.rain, 1, 0), tser: mk(j.temp, 0, -90), fser: mk(j.feel, 0, -90) };
       } catch (e) { return null; }  // no IMS data on this host (e.g. GitHub Pages) or not collected yet
     },
     /** IMS warnings for the warning region of the nearest IMS town within 15 km: [{color, type, he, from, to}]

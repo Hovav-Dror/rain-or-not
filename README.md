@@ -10,7 +10,13 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 **תחזית (Forecast)**
 - Opens on today (from the current hour) in full and tomorrow as a short card; chips pick another day
 - One plain sentence per card (median of the models per hour, how spread out, the wettest 3 hours, hedged by agreement)
-- Hourly grid open by default: one square per model, the median and the temperature
+- Today opens with "now" from the nearest gauge (temperature, raining or dry, when it last rained), and a warning
+  when most models had rain in the last two hours and the gauge stayed dry, or the reverse
+- A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
+- Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
+  (median of the wet members), peak (their 90th percentile), temperature and feels-like
+- Day chips for the coming week with the chance of rain and the high and low
+- One square per model per hour is under "למה?"
 - Everything else (model cards, ensembles, IMS forecast, gauge, the full numbers table) folds under "למה?"
 - "שעות משלי": multiple activity windows (date + hours), shareable as ?w=
 - Verdict from model agreement (e.g. "3 of 5 models predict rain")
@@ -50,6 +56,8 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 `/srv/static/weather-data/public`, which each release links as `ims/`:
 - `obs` (every 20 min): IMS rain gauges from the open 10-minute feed, kept as hourly totals per station; earlier hours (from Sep 2025) come from the IMS API backfill.
   The hindcast and stats tabs use the nearest gauge within 15 km as "actual" when the window is complete, else ERA5.
+  An hour with only some of its six 10-minute values counts as wet (with the total so far) once rain fell in it,
+  and as dry only with at least five; each station file also has `now` (the latest reading and the last hour's rain).
 - `fc` (every 3 h): the IMS hourly forecast per town (the feed behind ims.gov.il city pages), shown beside the models
   but not counted in the vote; every run is archived in `weather-data/archive/`, and each fc run then rebuilds
   `public/fc/leads/<lid>.json` (each day's IMS forecast as it stood 1–7 days before), which the stats tab scores.
