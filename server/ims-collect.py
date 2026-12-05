@@ -20,7 +20,8 @@
                        near summer time). Takes seconds, so the server never has to spend hours on the API.
 
 Writes into DATA (default /srv/static/weather-data):
-  public/stations.json        gauge stations with coordinates and the first hour collected
+  public/stations.json        gauge stations with coordinates and the first hour collected; norain: listed in
+                              NO_RAIN, so not used as actual rain
   public/obs/<station>.json   {"start": "YYYY-MM-DDTHH" UTC, "rain": [...], "temp": [...], "feel": [...]}
                               index i = the UTC hour start+i: rain total in that hour (only if all six 10-minute values
                               arrived); temp and feel (apparent temperature) at the end of that hour
@@ -51,6 +52,12 @@ WARN_URL = 'https://ims.gov.il/he/warnings'
 API = 'https://api.ims.gov.il/v1/envista/stations'
 IST = dt.timezone(dt.timedelta(hours=2))  # IMS 10-minute data (feed and API) is always in Israel standard (winter) time
 JERUSALEM = ZoneInfo('Asia/Jerusalem')
+# Gauges whose rain channel can't be trusted (checked by hand against their neighbours). The site skips them
+# as "actual" rain and the map leaves them out; their files are still collected.
+NO_RAIN = {
+    115: 'LEV KINERET: no rain values from Dec 2025 to Oct 2026, and about half of what Kefar Nahum and Bet Zayda '
+         '(7-8 km) measure in the hours it does report (Sep 2025 - Dec 2026)',
+}
 
 
 def near_dst(hk, margin=3):
@@ -203,7 +210,7 @@ def _obs(root):
         for hk in [k for k in hrs if k < old]: del hrs[hk]
     save(f'{DATA}/raw/obs-recent.json', raw)
 
-    stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+    stations = load_stations()
     for i in irregular:
         if i in stations: stations[i]['irregular'] = True  # the site skips these as "actual" rain
     for stn, hours in touched.items():
@@ -218,6 +225,15 @@ def _obs(root):
     gauges(stations.values())
 
 
+def load_stations():
+    """{id: station} from the public list (or the seed list), with the NO_RAIN flags applied."""
+    st = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+    for s in st.values():
+        if s['id'] in NO_RAIN: s['norain'] = True
+        else: s.pop('norain', None)
+    return st
+
+
 def gauges(stations, hours=48):
     """All gauges' recent rain in one small file, so the map needs one request instead of one per station.
     Station files index the UTC hour a total STARTED in; the map indexes by the local hour it ENDED in."""
@@ -225,7 +241,7 @@ def gauges(stations, hours=48):
     first = now - dt.timedelta(hours=hours)           # start of the first hour
     out = []
     for s in stations:
-        if s.get('irregular') or s.get('lat') is None: continue
+        if s.get('irregular') or s.get('norain') or s.get('lat') is None: continue
         cur = load(f'{DATA}/public/obs/{s["id"]}.json', None)
         if not cur: continue
         t0 = dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H').replace(tzinfo=dt.timezone.utc)
@@ -257,7 +273,7 @@ def import_dir(src, replace=False):
     backfill over; other hours are still filled only where empty."""
     files = sorted(f for f in os.listdir(f'{src}/public/obs') if f.endswith('.json'))
     with locked():
-        stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+        stations = load_stations()
         for f in files:
             sid = int(f[:-5])
             new = load(f'{src}/public/obs/{f}', {'start': '2000-01-01T00'})
@@ -303,7 +319,7 @@ def backfill(start='2025-09-01', end=None, replace=False):
     end = dt.date.fromisoformat(end) if end else dt.date.today()
     api = {s['stationId']: s for s in json.loads(get(API, headers=hdr))}
     with locked():
-        stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+        stations = load_stations()
     if os.environ.get('IMS_LIMIT'): stations = dict(list(stations.items())[:int(os.environ['IMS_LIMIT'])])
     if os.environ.get('IMS_STATIONS'):  # e.g. IMS_STATIONS=123,224 to rerun stations that failed
         stations = {k: v for k, v in stations.items() if str(k) in os.environ['IMS_STATIONS'].split(',')}
@@ -353,7 +369,7 @@ def backfill(start='2025-09-01', end=None, replace=False):
             hours = {**{hk: EMPTY for hk in fix}, **hours}
         with locked():
             cur = merge(f'{DATA}/public/obs/{sid}.json', hours, fill_only=True, replace=fix)
-            all_st = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
+            all_st = load_stations()
             if cur and sid in all_st:
                 all_st[sid]['from'] = cur['start']
                 save(f'{DATA}/public/stations.json', sorted(all_st.values(), key=lambda s: s['id']))

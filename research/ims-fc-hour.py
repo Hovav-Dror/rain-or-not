@@ -43,7 +43,7 @@ def main():
     work = tempfile.mkdtemp(prefix='ims-fc-hour-')
     for src in ('archive/', 'public/obs', 'public/stations.json'):
         subprocess.run(['rsync', '-a', f'{HOST}:{DATA}/{src}', f'{work}/' + ('arch/' if src == 'archive/' else '')], check=True)
-    st = [s for s in json.load(open(f'{work}/stations.json')) if not s.get('irregular')]
+    st = [s for s in json.load(open(f'{work}/stations.json')) if not s.get('irregular') and not s.get('norain')]
     idx = {str(p['lid']): p for p in get(SITE + 'fc/index.json')['places']}
     runs = [(os.path.basename(r)[3:16], json.load(gzip.open(r))) for r in sorted(glob.glob(f'{work}/arch/fc-*.json.gz'))]
 
