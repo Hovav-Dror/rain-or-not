@@ -181,7 +181,7 @@ def _obs(root):
         touched.setdefault(stn, set()).add(hk)
     old = hour_key(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=48))
     for hrs in raw.values():
-        for hk in [k for k in hrs if k < old]: del hrs[k]
+        for hk in [k for k in hrs if k < old]: del hrs[hk]
     save(f'{DATA}/raw/obs-recent.json', raw)
 
     stations = {s['id']: s for s in load(f'{DATA}/public/stations.json', None) or load(f'{HERE}/ims-stations.json', [])}
