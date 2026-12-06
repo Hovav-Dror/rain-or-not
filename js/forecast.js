@@ -198,17 +198,18 @@
     out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
     const opt = { force: !!force };
     const p = (async () => {
-      const [models, ens, ctx, ims, gauge, warns, google] = await Promise.all([
+      const [models, ens, ctx, ims, gauge, warns, google, radar] = await Promise.all([
         R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id), opt)])),
         R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
         R.fetchJSON(R.api.context(loc), opt).catch(() => null),
         R.ims.forecast(loc),
         R.ims.gauge(loc),
         R.ims.warnings(loc),
-        R.google.forecast(loc)
+        R.google.forecast(loc),
+        R.radar.at(loc).catch(() => null)
       ]);
       if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
-      data = { models, ens, ctx, ims, gauge, warns, google, at: R.nowTime(), ts: Date.now() };
+      data = { models, ens, ctx, ims, gauge, warns, google, radar, at: R.nowTime(), ts: Date.now() };
       loadedFor = key;
       renderResults();
     })();
@@ -363,6 +364,41 @@
     const icon = R.wxIcon(Object.assign({ p: N && N.r60 != null ? (wetNow ? 100 : 0) : null, mm: N ? N.r60 : 0 }, sky(R.todayStr(), R.nowHour())), 40);
     return `<div class="nowb">${icon}<div class="nowt" dir="ltr">${R.fmtT(t)}</div><div><b class="nows">${state || 'עכשיו'}</b>` +
       `<span class="small">מורגש <span dir="ltr">${R.fmtT(f)}</span>${note ? ' · ' + note : ''}</span><span class="muted small">${src}</span></div></div>`;
+  }
+
+  /** Today only: the next hour from the rain radar (server/radar-collect.py): when rain arrives or stops, and a strip
+   *  of 5-minute squares from half an hour ago to an hour ahead. Hidden where there is no fresh radar. */
+  const RADAR_WET = 0.2;   // mm/h: the radar's lightest steps (0.1) are often a few drops, or noise
+  const DIRS = ['צפונה', 'לצפון-מזרח', 'מזרחה', 'לדרום-מזרח', 'דרומה', 'לדרום-מערב', 'מערבה', 'לצפון-מערב'];
+  function radarBlock() {
+    const Rd = data.radar; if (!Rd) return '';
+    const wet = v => v >= RADAR_WET, st = Rd.step, now = Rd.past[Rd.past.length - 1], fc = Rd.fc;
+    // the first step from k that is dry and stays dry for the next step too (a gap of 5 minutes isn't a stop)
+    const dryFrom = k => { for (let i = k; i < fc.length; i++) if (!wet(fc[i]) && (i + 1 >= fc.length || !wet(fc[i + 1]))) return i; return -1; };
+    const min = i => (i + 1) * st;
+    let say;
+    if (wet(now)) {
+      const e = dryFrom(0);
+      say = e < 0 ? 'יורד גשם, וכנראה יימשך לפחות שעה' : e === 0 ? 'יורד גשם, וצפוי להיפסק בדקות הקרובות' : `יורד גשם, וצפוי להיפסק בעוד כ-${min(e)} דקות`;
+    } else {
+      const s = fc.findIndex(wet);
+      if (s < 0) say = 'לא צפוי גשם בשעה הקרובה';
+      else {
+        const e = dryFrom(s);
+        say = (s === 0 ? 'גשם צפוי להתחיל בדקות הקרובות' : `גשם צפוי להגיע בעוד כ-${min(s)} דקות`) +
+          (e > 0 ? ` ולהימשך כ-${(e - s) * st} דקות` : '');
+      }
+    }
+    const M = Rd.motion, mv = M && M.kmh >= 5 ? `העננים נעים ${DIRS[Math.round(M.dir / 45) % 8]} בכ-${M.kmh} קמ״ש` : '';
+    const past = Rd.past.slice(-7, -1);
+    const sq = (v, cls, t) => `<i class="${R.iClass(v)} ${cls}" title="${t} · ${v >= 0.05 ? R.iLabel(v) + ' · ' : ''}${R.fmtMM(v)} מ״מ לשעה"></i>`;
+    const cells = past.map((v, i) => sq(v, 'rp', `לפני ${(past.length - i) * st} דק׳`)).join('') + sq(now, 'rn', R.esc(Rd.time.slice(11)) + ', המכ״ם האחרון') +
+      fc.map((v, i) => sq(v, 'rf', `בעוד ${min(i)} דק׳ (הערכה)`)).join('');
+    const n = past.length + 1 + fc.length, at = k => `style="grid-column:${k}"`;
+    return `<div class="radarb"><div><b>מכ״ם:</b> ${say}.${mv ? ` <span class="muted small">${mv}.</span>` : ''}</div>
+      <div class="rstrip" style="--n:${n}">${cells}</div>
+      <div class="rstrip rax muted" style="--n:${n}" aria-hidden="true"><span ${at(1)}>-30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(n)}>+60 דק׳</span></div>
+      <span class="muted small">נתוני מכ״ם: השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. ההמשך הוא הערכה של האתר לפי תנועת העננים ברבע השעה האחרונה, והשירות המטאורולוגי אינו אחראי לה.</span></div>`;
   }
 
   /** Today only: the models against the gauge in the last two hours. When most models had rain there and the
@@ -647,6 +683,7 @@
         <header class="wc-head">
           <p class="muted wc-label">${label}</p>
           ${w.today ? nowBlock(w, medT, medA) : ''}
+          ${w.today ? radarBlock() : ''}
           ${w.today ? realityCheck(rows) : ''}
           <h3 class="wc-sum ${v.cls}">${sent}</h3>
           ${imsDiff(w, md)}

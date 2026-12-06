@@ -12,6 +12,8 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - One plain sentence per card (median of the models per hour, how spread out, the wettest 3 hours, hedged by agreement)
 - Today opens with "now" from the nearest gauge (temperature, raining or dry, when it last rained), and a warning
   when most models had rain in the last two hours and the gauge stayed dry, or the reverse
+- Today also has the next hour from the IMS rain radar (where it is collected): when rain arrives or stops, which way
+  the clouds move, and 5-minute squares from half an hour ago to an hour ahead (`server/radar-collect.py`)
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
 - Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
@@ -78,6 +80,13 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 
 - `grid-collect.py` (every 3 h): a 0.25° rain grid over Israel for each of the five models (one multi-point
   Open-Meteo request per model, ~765 calls a run) into `public/grid/`, for the map tab, from 48 hours ago to 7 days ahead.
+
+- `radar-collect.py` (every 5 min): the IMS rain radar (the frames behind ims.gov.il's radar page, one every 5 minutes)
+  decoded to a ~2.5 km grid, the motion of the rain from the last 25 minutes (block matching), and the newest frame moved
+  along it an hour ahead, into `public/radar/now.json`. The today card shows the next hour at the chosen place, and
+  the map tab has a "מכ״ם" view (the last hour, then the extrapolation). Decoded frames stay in `raw/radar/` for 6 hours.
+  The IMS terms require a visible credit and saying IMS isn't responsible for our processing; both views say so.
+  Cron: `*/5 * * * * cd ~/weather-ims && python3 radar-collect.py >> ~/weather-ims/radar.log 2>&1`
   The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.
   The map runs hour by hour from the past into the forecast, coloured by mm per hour like the forecast tab
   (a total in mm is a second mode).

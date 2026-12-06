@@ -307,6 +307,48 @@ window.R = window.R || {};
     }
   };
 
+  /* IMS rain radar, the last hour of frames and our extrapolation an hour ahead (server/radar-collect.py). The grid
+   * is the IMS image's: rows linear in Web Mercator, run-length coded levels, level k = at least levels[k-1] mm/h. */
+  const merc = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+  R.radar = {
+    /** now.json while it is fresh (newest frame at most 30 minutes old), else null. */
+    async load() {
+      try {
+        const j = await R.fetchJSON(IMS_BASE + 'radar/now.json', { ttl: 4 * 60e3 });
+        if (!j || j.status !== 'ok' || !j.past || !j.past.length) return null;
+        return Date.now() - R.radar.utc(j.time) > 30 * 6e4 ? null : j;
+      } catch (e) { return null; }  // no radar on this host, or not collected yet
+    },
+    /** ms since 1970 of a local "YYYY-MM-DDTHH:MM" */
+    utc: k => R.localToUTC(k.slice(0, 10), +k.slice(11, 13)).getTime() + (+k.slice(14, 16)) * 6e4,
+    /** a frame's levels, one byte per cell (decoded once per frame) */
+    cells(f) {
+      if (f.u) return f.u;
+      let n = 0; for (let i = 1; i < f.d.length; i += 2) n += f.d[i];
+      const u = new Uint8Array(n);
+      for (let i = 0, p = 0; i < f.d.length; i += 2) { u.fill(f.d[i], p, p + f.d[i + 1]); p += f.d[i + 1]; }
+      return (f.u = u);
+    },
+    /** cell index of lat/lon, or -1 outside the radar's box */
+    cell(g, lat, lon) {
+      const y = Math.floor((merc(g.n) - merc(lat)) / (merc(g.n) - merc(g.s)) * g.ny), x = Math.floor((lon - g.w) / (g.e - g.w) * g.nx);
+      return y < 0 || x < 0 || y >= g.ny || x >= g.nx ? -1 : y * g.nx + x;
+    },
+    /** a typical rain rate for a level (geometric middle of its range), mm/h */
+    rate: (j, lv) => !lv ? 0 : lv >= j.levels.length ? j.levels[lv - 1] : Math.sqrt(j.levels[lv - 1] * j.levels[lv]),
+    /** the radar at one place: the wettest of its cell and the four around it (about 2.5 km), so a shower passing
+     *  just beside it still counts. {time, step, past: [mm/h, ... newest], fc: [mm/h at +5 .. +60 min], motion} or null */
+    async at(loc) {
+      const j = await R.radar.load(); if (!j) return null;
+      const g = j.grid, c = R.radar.cell(g, loc.lat, loc.lon); if (c < 0) return null;
+      const x = c % g.nx, y = (c - x) / g.nx;
+      const idx = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [x + dx, y + dy])
+        .filter(([a, b]) => a >= 0 && b >= 0 && a < g.nx && b < g.ny).map(([a, b]) => b * g.nx + a);
+      const val = f => { const u = R.radar.cells(f); return R.radar.rate(j, Math.max(...idx.map(i => u[i]))); };
+      return { time: j.time, step: j.step, past: j.past.map(val), fc: j.fc.map(val), motion: j.motion };
+    }
+  };
+
   /* Google Weather (Maps Platform), collected on our server for a short list of places (server/google-collect.py),
    * since the API key must not reach the browser. Same hour convention as IMS: the value at h is the hour h..h+1. */
   const GOOGLE_KM = 5;

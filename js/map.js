@@ -20,6 +20,8 @@
   const AGREE = ['rgba(0,0,0,0)', 'rgba(148,163,184,.35)', 'rgba(96,165,250,.45)', 'rgba(59,130,246,.65)', 'rgba(37,99,235,.85)', '#1e40af'];
   const AGREE_RATE = 0.3, AGREE_MM = 1;   // "predicts rain": light rain in some hour, or 1 mm in the period
   let data = null, gauges = null, loading = null, period = 1, start = null, timer = null;
+  // The rain radar view (server/radar-collect.py): its own 5-minute timeline, the last hour and an hour ahead.
+  let radar = null, rIdx = 0, rTimer = null;
   // One map or all of them. Phones default to one map (the median of the models), wider screens to all.
   const VIEW_KEY = 'rn:mapView', MODE_KEY = 'rn:mapMode';
   const stored = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -54,14 +56,21 @@
       const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]'), md = e.target.closest('[data-mode]'),
         go = e.target.closest('[data-go]'),
         v = e.target.closest('[data-view]') || (small && { dataset: { view: small.querySelector('canvas').dataset.k } });
-      if (v) { view = v.dataset.view; store(VIEW_KEY, view); render(); }
+      if (v) { view = v.dataset.view; store(VIEW_KEY, view); if (view === 'radar') rIdx = radar.past.length - 1; render(); }
+      const rs = e.target.closest('[data-rstep]'), rg = e.target.closest('[data-rgo]');
+      if (rs) { stopR(); rIdx = Math.max(0, Math.min(rFrames().length - 1, rIdx + +rs.dataset.rstep)); drawRadar(); }
+      if (rg && rg.dataset.rgo === 'now') { stopR(); rIdx = radar.past.length - 1; drawRadar(); }
+      if (rg && rg.dataset.rgo === 'play') rTimer ? stopR() : playR();
       if (md) { mode = md.dataset.mode; store(MODE_KEY, mode); render(); }
       if (p) { period = +p.dataset.period; start = clamp(start); render(); }
       if (s) { stop(); start = clamp(start + STEP[period] * +s.dataset.step); update(); }
       if (go && go.dataset.go === 'now') { stop(); start = clamp(nowIdx()); update(); }
       if (go && go.dataset.go === 'play') timer ? stop() : play();
     });
-    R.$('#tab-map').addEventListener('input', e => { if (e.target.id === 'map-slider') { stop(); start = clamp(+e.target.value); update(); } });
+    R.$('#tab-map').addEventListener('input', e => {
+      if (e.target.id === 'map-slider') { stop(); start = clamp(+e.target.value); update(); }
+      if (e.target.id === 'radar-slider') { stopR(); rIdx = +e.target.value; drawRadar(); }
+    });
     window.addEventListener('resize', () => { if (R.currentTab === 'map' && data) draw(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && R.currentTab === 'map') M.show(); });
     R.onLoc(() => { if (R.currentTab === 'map' && data) draw(); });
@@ -72,14 +81,16 @@
   const FRESH = 15 * 60e3;
   M.show = async function () {
     const out = R.$('#map-out');
-    if (data) render();
+    if (data) { render(); refreshRadar(); }
     if ((data && Date.now() - data.at < FRESH) || loading) return;
     if (!data) out.innerHTML = R.loading('טוען מפות גשם…');
     loading = Promise.all([
       Promise.all(R.CORE_MODELS.map(m => R.fetchJSON(BASE + m.id + '.json', { ttl: FRESH }).then(j => [m, j]).catch(() => [m, null]))),
-      R.fetchJSON(BASE + 'gauges.json', { ttl: FRESH }).catch(() => null)]);
-    let res, g;
-    try { [res, g] = await loading; } finally { loading = null; }
+      R.fetchJSON(BASE + 'gauges.json', { ttl: FRESH }).catch(() => null),
+      R.radar.load()]);
+    let res, g, rd;
+    try { [res, g, rd] = await loading; } finally { loading = null; }
+    radar = rd;
     const ok = res.filter(([, j]) => j);
     if (!ok.length) { if (!data) out.innerHTML = R.errorBox('מפות הגשם זמינות רק באתר numbersguys.com/weather.'); return; }
     // Keep the hours the user was looking at, unless that was "now", which has moved on.
@@ -91,6 +102,7 @@
     gauges = g && g.st && g.st.length ? { off: hours(g.time0) - t0, st: g.st } : null;
     // A remembered single map is a position in the list, which is shorter when a model's file failed to load.
     if (!views().some(([k]) => k === view)) view = window.innerWidth < 700 ? 'median' : 'all';
+    if (view === 'radar') rIdx = radar.past.length - 1;
     start = clamp(keep != null ? keep - t0 : nowIdx());
     if (R.currentTab === 'map') render();
   };
@@ -157,7 +169,8 @@
   }
 
   function render() {
-    stop();
+    stop(); stopR();
+    if (view === 'radar') { renderRadar(); return; }
     const out = R.$('#map-out');
     out.innerHTML = `
       <div class="map-ctl">
@@ -178,8 +191,7 @@
         <div class="map-axis" aria-hidden="true"><i style="width:${nowPct()}%"></i><b style="inset-inline-start:${nowPct()}%"></b>
           <span>מה ירד</span><span>תחזית</span></div>
       </div>
-      <div class="map-views" role="group" aria-label="איזו מפה">${views().map(([k, t]) =>
-        `<button type="button" class="chip${k === view ? ' on' : ''}" data-view="${k}" aria-pressed="${k === view}">${t}</button>`).join('')}</div>
+      ${viewChips()}
       ${view === 'all' ? `<div class="mapgrid">${data.models.map((x, k) => fig(k, `<b>${R.esc(x.m.he)}</b> <small>${R.esc(x.m.code)}</small>`)).join('')}
         ${fig('agree', `<b>כמה מסכימים</b> <small>${agreeText()}</small>`, 'agree')}</div>`
         : `<div class="mapone">${fig(view, caption(view), view === 'agree' ? 'agree' : '')}</div>`}
@@ -199,7 +211,9 @@
   const rateOn = () => mode === 'rate' || period === 1;   // one hour: the rate and the total are the same number
 
   const agreeText = () => rateOn() ? `גשם קל ומעלה${period > 1 ? ' בשעה כלשהי' : ''}` : `≥${AGREE_MM} מ״מ`;
-  const views = () => [['median', 'חציון המודלים'], ...data.models.map((x, k) => [String(k), x.m.he]), ['agree', 'כמה מסכימים'], ['all', 'כל המפות']];
+  const viewChips = () => `<div class="map-views" role="group" aria-label="איזו מפה">${views().map(([k, t]) =>
+    `<button type="button" class="chip${k === view ? ' on' : ''}" data-view="${k}" aria-pressed="${k === view}">${t}</button>`).join('')}</div>`;
+  const views = () => [['median', 'חציון המודלים'], ...(radar ? [['radar', 'מכ״ם']] : []), ...data.models.map((x, k) => [String(k), x.m.he]), ['agree', 'כמה מסכימים'], ['all', 'כל המפות']];
   const caption = v => v === 'median' ? '<b>חציון חמשת המודלים</b>' : v === 'agree' ? `<b>כמה מודלים צופים גשם</b> <small>${agreeText()}</small>`
     : `<b>${R.esc(data.models[+v].m.he)}</b> <small>${R.esc(data.models[+v].m.code)}</small>`;
   const fig = (k, cap, cls = '') => `<figure class="mapp ${cls}"${view === 'all' ? ' title="לחיצה: הצגה בגדול"' : ''}><figcaption>${cap}</figcaption><canvas data-k="${k}"></canvas></figure>`;
@@ -212,6 +226,7 @@
   }
 
   function draw() {
+    if (view === 'radar') { drawRadar(); return; }
     const slider = R.$('#map-slider'); if (slider) slider.value = start;
     const grids = data.models.map(x => x.j.lats.flatMap((_, a) => x.j.lons.map((_, b) => value(x.j.p[a * x.j.lons.length + b], x.off))));
     const gv = gaugeVals();
@@ -245,16 +260,7 @@
 
   function paint(cv, vals, agree, gv) {
     const { lats, lons } = data.models[0].j;
-    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = Math.round(W / ASPECT);
-    cv.style.height = H + 'px'; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const X = lon => (lon - BOX.w) / (BOX.e - BOX.w) * W, Y = lat => (BOX.n - lat) / (BOX.n - BOX.s) * H;
-    const poly = (pts, close) => { g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(X(b), Y(a)) : g.moveTo(X(b), Y(a))); if (close) g.closePath(); };
-    // land and sea
-    g.fillStyle = '#26354f'; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#0a1322';
-    poly([...COAST, [BOX.n, BOX.w]], true); g.fill();
-    poly(GULF, true); g.fill();
+    base(cv, gv, (g, W, H) => {
     // rain: bilinear interpolation of the grid; the grid is coarse, so a smooth field reads better than squares
     const step = 3;
     const nLat = lats.length, nLon = lons.length;
@@ -271,6 +277,23 @@
         g.fillStyle = c; g.fillRect(px, py, step, step);
       }
     }
+    });
+  }
+
+  /* The map under and over a rain field: land and sea, then field(g, W, H), then the coast, towns, gauges gv and
+     the chosen place. */
+  function base(cv, gv, field) {
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = Math.round(W / ASPECT);
+    cv.style.height = H + 'px'; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const X = lon => (lon - BOX.w) / (BOX.e - BOX.w) * W, Y = lat => (BOX.n - lat) / (BOX.n - BOX.s) * H;
+    const poly = (pts, close) => { g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(X(b), Y(a)) : g.moveTo(X(b), Y(a))); if (close) g.closePath(); };
+    // land and sea
+    g.fillStyle = '#26354f'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#0a1322';
+    poly([...COAST, [BOX.n, BOX.w]], true); g.fill();
+    poly(GULF, true); g.fill();
+    field(g, W, H);
     // outlines
     g.strokeStyle = 'rgba(203,213,225,.75)'; g.lineWidth = 1;
     poly(COAST, false); g.stroke(); poly(GULF, true); g.stroke();
@@ -313,5 +336,88 @@
         g.fillStyle = '#ffffff'; g.fillText(L.name, x - r - 4, y - r);
       }
     }
+  }
+
+  /* ---------- the rain radar view ---------- */
+  const rFrames = () => [...radar.past.map(f => ({ f, k: 'past' })), ...radar.fc.map(f => ({ f, k: 'fc' }))];
+  function refreshRadar() {
+    R.radar.load().then(r => {
+      const old = radar; radar = r;
+      if ((r && r.time) === (old && old.time) || !data || R.currentTab !== 'map') return;
+      if (view === 'radar') { if (!r) view = window.innerWidth < 700 ? 'median' : 'all'; else rIdx = r.past.length - 1; render(); }
+      else if (!!r !== !!old) render();   // the radar chip comes or goes
+    });
+  }
+  function renderRadar() {
+    const fr = rFrames(), ni = radar.past.length - 1, pct = ni / Math.max(1, fr.length - 1) * 100;
+    R.$('#map-out').innerHTML = `
+      <div class="map-ctl"><span class="muted small">שעה אחורה ושעה קדימה, כל 5 דקות</span>
+        <button type="button" class="chip" data-rgo="now">עכשיו</button></div>
+      <div class="map-time">
+        <button type="button" class="chip" id="radar-play" data-rgo="play" aria-label="הפעלה">▶</button>
+        <button type="button" class="chip" data-rstep="-1" aria-label="מוקדם יותר">→</button>
+        <span class="map-now"><b id="radar-when"></b> <span id="radar-tag" class="map-tag"></span></span>
+        <button type="button" class="chip" data-rstep="1" aria-label="מאוחר יותר">←</button>
+      </div>
+      <div class="map-tl">
+        <input type="range" id="radar-slider" min="0" max="${fr.length - 1}" step="1" value="${rIdx}" aria-label="זמן">
+        <div class="map-axis" aria-hidden="true"><i style="width:${pct}%"></i><b style="inset-inline-start:${pct}%"></b>
+          <span>המכ״ם</span><span>הערכה</span></div>
+      </div>
+      ${viewChips()}
+      <div class="mapone">${fig('radar', '<b>מכ״ם הגשם</b> <small>השירות המטאורולוגי</small>')}</div>
+      <div class="legend map-legend"><span class="muted">מ״מ לשעה:</span>${RATE.map(([v, , t], i) =>
+        `<span><i style="background:${rateCols[i]}"></i>${t} <small class="muted" dir="ltr">${RATE[i + 1] ? v + '–' + RATE[i + 1][0] : v + '+'}</small></span>`).join('')}</div>
+      <p class="muted small">עד ${R.esc(radar.time.slice(11))}: מכ״ם הגשם של השירות המטאורולוגי, כל 5 דקות, ברשת של כ-2.5 ק״מ.
+        אחרי זה: הערכה של האתר, שמזיזה את הגשם האחרון לפי תנועת העננים ברבע השעה האחרונה${radar.motion && radar.motion.kmh >= 5 ? ` (כ-${radar.motion.kmh} קמ״ש)` : ''}.
+        היא לא רואה גשם שנוצר או נחלש בדרך, ולכן סבירה לחצי שעה וגסה יותר לשעה.
+        השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
+    drawRadar();
+  }
+  function drawRadar() {
+    const fr = rFrames(), ni = radar.past.length - 1, cur = fr[rIdx];
+    if (!cur) return;
+    const slider = R.$('#radar-slider'); if (slider) slider.value = rIdx;
+    const when = R.$('#radar-when'), tag = R.$('#radar-tag');
+    if (when) when.innerHTML = `<span dir="ltr">${R.esc(cur.f.t.slice(11))}</span>`;
+    if (tag) {
+      const k = rIdx < ni ? 'past' : rIdx === ni ? 'now' : 'future';
+      tag.className = 'map-tag ' + k;
+      tag.textContent = k === 'past' ? 'מכ״ם' : k === 'now' ? 'המכ״ם האחרון' : `הערכה, +${(rIdx - ni) * radar.step} דק׳`;
+    }
+    const cv = R.$('#map-out canvas'); if (!cv) return;
+    const one = cv.closest('.mapone');
+    cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';
+    const G = radar.grid, u = R.radar.cells(cur.f), m = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+    const mn = m(G.n), ms = m(G.s);
+    base(cv, [], (g, W, H) => {
+      const step = 2;
+      for (let py = 0; py < H; py += step) {
+        const lat = BOX.n - (py + step / 2) / H * (BOX.n - BOX.s);
+        const cy = Math.floor((mn - m(lat)) / (mn - ms) * G.ny); if (cy < 0 || cy >= G.ny) continue;
+        for (let px = 0; px < W; px += step) {
+          const cx = Math.floor((BOX.w + (px + step / 2) / W * (BOX.e - BOX.w) - G.w) / (G.e - G.w) * G.nx);
+          if (cx < 0 || cx >= G.nx) continue;
+          const lv = u[cy * G.nx + cx]; if (!lv) continue;
+          const v = R.radar.rate(radar, lv);
+          let c = null; RATE.forEach(([t], i) => { if (v >= t) c = fieldCols[i]; });
+          if (c) { g.fillStyle = c; g.fillRect(px, py, step, step); }
+        }
+      }
+    });
+  }
+  function playR() {
+    const last = rFrames().length - 1;
+    if (rIdx >= last) rIdx = 0;
+    rTimer = setInterval(() => {
+      if (R.currentTab !== 'map' || view !== 'radar' || rIdx >= last) { stopR(); return; }
+      rIdx++; drawRadar();
+    }, 450);
+    playBtnR();
+  }
+  function stopR() { if (rTimer) { clearInterval(rTimer); rTimer = null; playBtnR(); } }
+  function playBtnR() {
+    const b = R.$('#radar-play'); if (!b) return;
+    b.textContent = rTimer ? '⏸' : '▶'; b.setAttribute('aria-label', rTimer ? 'עצירה' : 'הפעלה'); b.classList.toggle('on', !!rTimer);
   }
 })(window.R);
