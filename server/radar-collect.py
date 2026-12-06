@@ -458,7 +458,8 @@ def recent_skill(last, minutes=60):
     path = f'{DATA}/public/radar/verify/{last:%Y-%m}.jsonl'
     if not os.path.exists(path): return None
     with open(path, 'rb') as fh:
-        fh.seek(0, 2); fh.seek(max(0, fh.tell() - 200_000)); tail = fh.read().decode(errors='replace').splitlines()[1:]
+        fh.seek(0, 2); start = max(0, fh.tell() - 200_000); fh.seek(start)
+        tail = fh.read().decode(errors='replace').splitlines()[1 if start else 0:]   # from mid-file: drop the partial line
     since = local_time(last - dt.timedelta(minutes=minutes))
     lines = [x for x in (json.loads(t) for t in tail if t.strip()) if x['t'] > since]
     if not lines: return None
