@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Weather (Maps Platform Weather API) for the weather site. Runs from cron on the server every hour.
+"""Google Weather (Maps Platform Weather API) for the weather site. Runs from cron on the server every 3 hours.
 
 The API needs a key with billing, so it can't be called from the browser: this script fetches the hourly forecast
 for a short list of places (google-places.json next to it) and publishes it as static files, like the IMS forecast.
