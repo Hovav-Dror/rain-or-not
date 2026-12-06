@@ -336,17 +336,61 @@ window.R = window.R || {};
     },
     /** a typical rain rate for a level (geometric middle of its range), mm/h */
     rate: (j, lv) => !lv ? 0 : lv >= j.levels.length ? j.levels[lv - 1] : Math.sqrt(j.levels[lv - 1] * j.levels[lv]),
-    /** the radar at one place: the wettest of its cell and the four around it (about 2.5 km), so a shower passing
-     *  just beside it still counts. {time, step, past: [mm/h, ... newest], fc: [mm/h at +5 .. +60 min], motion} or null */
-    async at(loc) {
-      const j = await R.radar.load(); if (!j) return null;
-      const g = j.grid, c = R.radar.cell(g, loc.lat, loc.lon); if (c < 0) return null;
-      const x = c % g.nx, y = (c - x) / g.nx;
+    /** grid row and column of lat/lon (fractional, may fall outside) */
+    rc(g, lat, lon) { return [(merc(g.n) - merc(lat)) / (merc(g.n) - merc(g.s)) * g.ny, (lon - g.w) / (g.e - g.w) * g.nx]; },
+    /** cell size in km (rows and columns) at the grid's middle */
+    km(g) { const lat = (g.n + g.s) / 2; return [(g.n - g.s) * 111.2 / g.ny, (g.e - g.w) * 111.2 * Math.cos(lat * Math.PI / 180) / g.nx]; },
+    /** a frame's levels at the cells within rkm of lat/lon (at least the nearest cell), or [] outside the box */
+    disc(j, f, lat, lon, rkm) {
+      const g = j.grid, u = R.radar.cells(f), [ky, kx] = R.radar.km(g), [y, x] = R.radar.rc(g, lat, lon), out = [];
+      const yc = Math.floor(y), xc = Math.floor(x), ry = Math.floor(rkm / ky), rx = Math.floor(rkm / kx);
+      for (let b = yc - ry; b <= yc + ry; b++) for (let a = xc - rx; a <= xc + rx; a++) {
+        if (b < 0 || a < 0 || b >= g.ny || a >= g.nx) continue;
+        if (((b - yc) * ky) ** 2 + ((a - xc) * kx) ** 2 <= rkm * rkm) out.push(u[b * g.nx + a]);
+      }
+      return out;
+    },
+    /** the point value: the wettest of its cell and the four around it (about 2.5 km), so a shower passing just
+     *  beside it still counts, mm/h (null outside the box) */
+    point(j, f, lat, lon) {
+      const g = j.grid, c = R.radar.cell(g, lat, lon); if (c < 0) return null;
+      const x = c % g.nx, y = (c - x) / g.nx, u = R.radar.cells(f);
       const idx = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [x + dx, y + dy])
         .filter(([a, b]) => a >= 0 && b >= 0 && a < g.nx && b < g.ny).map(([a, b]) => b * g.nx + a);
-      const val = f => { const u = R.radar.cells(f); return R.radar.rate(j, Math.max(...idx.map(i => u[i]))); };
-      return { time: j.time, step: j.step, past: j.past.map(val), fc: j.fc.map(val), motion: j.motion };
-    }
+      return R.radar.rate(j, Math.max(...idx.map(i => u[i])));
+    },
+    /** km the forecast's position error grows to by `lead` minutes: the radius whose share of wet cells is the
+     *  chance of rain at that lead (a first guess, to be tuned from the verification log, radar-collect.py report) */
+    reach: lead => 2.5 + 0.15 * lead,
+    /** the radar at one place: {time, step, j (now.json), past: [mm/h, ... newest], fc: [mm/h at +5 .. +60 min],
+     *  chance: [share of wet cells within reach(lead), 0..1], area: share of wet cells within 25 km now,
+     *  trend: wet cells of the rain coming here now / 30 minutes ago (null when too little), hind: what the forecast
+     *  made 30 minutes ago said for now here (mm/h or null), motion, skill} or null */
+    async at(loc, wetMin = 0.2) {
+      const j = await R.radar.load(); if (!j) return null;
+      const { lat, lon } = loc, pt = f => R.radar.point(j, f, lat, lon);
+      if (R.radar.cell(j.grid, lat, lon) < 0) return null;
+      const wl = j.levels.findIndex(m => m >= wetMin) + 1;            // the first level that counts as wet
+      const share = a => a.length ? a.filter(v => v >= wl).length / a.length : 0;
+      const fc = j.fc.map(pt), chance = j.fc.map((f, i) => {
+        const p = share(R.radar.disc(j, f, lat, lon, R.radar.reach((i + 1) * j.step)));
+        return i < 2 && fc[i] >= wetMin ? Math.max(p, 0.5) : p;         // wet at the point in the next 10 minutes: at least even odds
+      });
+      const now = j.past[j.past.length - 1], area = share(R.radar.disc(j, now, lat, lon, 25));
+      // the rain heading here: around the point it comes from in 30 minutes, now and 30 minutes earlier
+      let trend = null;
+      const M = j.motion, back = (min, f) => {
+        const d = M && M.kmh >= 5 ? M.kmh * min / 60 : 0, a = (M ? M.dir : 0) * Math.PI / 180;
+        const dy = -d * Math.cos(a) / 111.2, dx = -d * Math.sin(a) / (111.2 * Math.cos(lat * Math.PI / 180));
+        return R.radar.disc(j, f, lat + dy, lon + dx, 30).filter(v => v >= wl).length;
+      };
+      const old = j.past.length > 6 ? j.past[j.past.length - 7] : null;
+      if (old) { const a = back(30, now), b = back(60, old); if (Math.max(a, b) >= 15) trend = (a + 1) / (b + 1); }
+      const hind = j.hind ? pt(j.hind) : null;
+      return { time: j.time, step: j.step, j, past: j.past.map(pt), fc, chance, area, trend, hind, motion: j.motion, skill: j.skill || null };
+    },
+    /** the radar's rain at a place over the last hour: [mm/h, ... newest] (null outside the box) */
+    history: (j, lat, lon) => R.radar.cell(j.grid, lat, lon) < 0 ? null : j.past.map(f => R.radar.point(j, f, lat, lon))
   };
 
   /* Google Weather (Maps Platform), collected on our server for a short list of places (server/google-collect.py),

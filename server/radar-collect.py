@@ -24,7 +24,9 @@ Writes into DATA (default /srv/static/weather-data):
                            level, mm/h], "colors": [IMS colour of each level], "step": 5,
                            "past": [{"t", "d"}, ...] the last hour of frames, oldest first, ending with the newest,
                            "fc": [{"t", "d"}, ...] 12 forecast frames, 5..60 minutes after "time",
-                           "motion": {"kmh", "dir"} the typical motion (dir: degrees the rain moves towards, 0 = north)}
+                           "motion": {"kmh", "dir"} the typical motion (dir: degrees the rain moves towards, 0 = north),
+                           "hind": {"lead": 30, "d"} the forecast made 30 minutes ago for the newest frame (see `hind`),
+                           "skill": how the extrapolation did in the last hour (see `recent_skill`)}
                           d is run-length coded, row by row from the north-west corner: [level, count, level, count,
                           ...] with level 0 = dry and k = at least levels[k-1] mm/h.
   public/radar/verify/<YYYY-MM>.jsonl   the verification log: one line per new frame with rain over Israel, scoring the
@@ -336,18 +338,19 @@ def run():
         km_cell_x = (BOX['e'] - BOX['w']) * 111.2 * math.cos(math.radians(32)) / nx
         vy, vx = -gy * km_cell_y, gx * km_cell_x   # km per STEP, north and east
         mot = {'kmh': round(math.hypot(vy, vx) * 60 / STEP), 'dir': round(math.degrees(math.atan2(vx, vy)) % 360)}
+    try:   # the verification must never cost the site its radar
+        save_fc(last, fc, mot)
+        verify(frames, last)
+        extra = {'hind': hind(last, levels), 'skill': recent_skill(last)}
+    except Exception as e:
+        print('verify failed', repr(e), file=sys.stderr); extra = {}
     out.update({'status': 'ok', 'time': local_time(last), 'step': STEP,
                 'grid': dict(BOX, nx=nx, ny=ny, proj='merc'), 'levels': levels, 'colors': colors,
                 'past': [{'t': local_time(t), 'd': rle(frames[t], levels)} for t in past],
                 'fc': [{'t': local_time(last + dt.timedelta(minutes=STEP * (k + 1))), 'd': rle(fc[k], levels)} for k in range(LEADS)],
-                'motion': mot})
+                'motion': mot, **{k: v for k, v in extra.items() if v}})
     save(f'{DATA}/public/radar/now.json', out)
     print(f'radar {local_time(last)}: {len(frames)} frames, {len(past)} past, motion {mot}')
-    try:
-        save_fc(last, fc, mot)
-        verify(frames, last)
-    except Exception as e:   # the verification must never cost the site its radar
-        print('verify failed', repr(e), file=sys.stderr)
 
 
 # ---------- verification ----------
@@ -435,6 +438,38 @@ def verify(frames, last):
         with open(f'{d}/{last:%Y-%m}.jsonl', 'a') as fh: fh.write(json.dumps(line, separators=(',', ':')) + '\n')
         print(f'verified {local_time(last)}: leads {",".join(line["leads"])}, wet {line["wet"]:.1%}')
     with open(mark, 'w') as fh: fh.write(local_time(last))
+
+
+HIND = 30   # minutes: now.json carries the forecast made this long ago for the newest frame
+
+
+def hind(last, levels):
+    """{"lead", "d"}: the forecast made HIND minutes before the newest frame, for it (run-length coded like the
+    frames), so the page can say what it expected for now at a place; None when that run's file is missing."""
+    path = f'{DATA}/raw/radar-fc/{last - dt.timedelta(minutes=HIND):%Y%m%d%H%M}.json.gz'
+    if not os.path.exists(path): return None
+    with gzip.open(path) as fh: g = json.load(fh)['leads'][str(HIND)]
+    return {'lead': HIND, 'd': rle([[v / 100 for v in row] for row in g], levels)}
+
+
+def recent_skill(last, minutes=60):
+    """How the extrapolation did over VBOX in the last hour, at 0.2 mm/h on the ~12 km scale: {"n", "wet",
+    "30": FSS, "60": FSS, "useful": 0.5 + wet / 2 (the usual bar for a forecast worth having)}, or None."""
+    path = f'{DATA}/public/radar/verify/{last:%Y-%m}.jsonl'
+    if not os.path.exists(path): return None
+    with open(path, 'rb') as fh:
+        fh.seek(0, 2); fh.seek(max(0, fh.tell() - 200_000)); tail = fh.read().decode(errors='replace').splitlines()[1:]
+    since = local_time(last - dt.timedelta(minutes=minutes))
+    lines = [x for x in (json.loads(t) for t in tail if t.strip()) if x['t'] > since]
+    if not lines: return None
+    out = {'n': len(lines), 'wet': round(sum(x['wet'] for x in lines) / len(lines), 3)}
+    out['useful'] = round(0.5 + out['wet'] / 2, 3)
+    w = VWINS[0]
+    for L in (30, 60):
+        es = [x['leads'][str(L)][str(VTHR[0])]['fc'][f'fss{w}'] for x in lines if str(L) in x['leads']]
+        b = sum(e[1] for e in es)
+        if es and b: out[str(L)] = round(1 - sum(e[0] for e in es) / b, 3)
+    return out
 
 
 def report(days=30):

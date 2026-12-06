@@ -366,39 +366,85 @@
       `<span class="small">מורגש <span dir="ltr">${R.fmtT(f)}</span>${note ? ' · ' + note : ''}</span><span class="muted small">${src}</span></div></div>`;
   }
 
-  /** Today only: the next hour from the rain radar (server/radar-collect.py): when rain arrives or stops, and a strip
-   *  of 5-minute squares from half an hour ago to an hour ahead. Hidden where there is no fresh radar. */
+  /** Today only: the next hour from the rain radar (server/radar-collect.py): when rain arrives or stops, how sure
+   *  that is, and a strip of 5-minute squares from half an hour ago to an hour ahead (fainter = less sure).
+   *  Hidden where there is no fresh radar. Under it, caveats that come from the data at hand (radarNotes). */
   const RADAR_WET = 0.2;   // mm/h: the radar's lightest steps (0.1) are often a few drops, or noise
+  const LIKELY = 0.5, MAYBE = 0.25, SURE_MIN = 30;   // chance bars; minutes ahead up to which a time is given flatly
   const DIRS = ['צפונה', 'לצפון-מזרח', 'מזרחה', 'לדרום-מזרח', 'דרומה', 'לדרום-מערב', 'מערבה', 'לצפון-מערב'];
   function radarBlock() {
     const Rd = data.radar; if (!Rd) return '';
-    const wet = v => v >= RADAR_WET, st = Rd.step, now = Rd.past[Rd.past.length - 1], fc = Rd.fc;
-    // the first step from k that is dry and stays dry for the next step too (a gap of 5 minutes isn't a stop)
-    const dryFrom = k => { for (let i = k; i < fc.length; i++) if (!wet(fc[i]) && (i + 1 >= fc.length || !wet(fc[i + 1]))) return i; return -1; };
-    const min = i => (i + 1) * st;
+    const wet = v => v >= RADAR_WET, st = Rd.step, now = Rd.past[Rd.past.length - 1], P = Rd.chance;
+    const min = i => (i + 1) * st, pct = p => `${Math.round(p * 10) * 10}%`;
+    // the first step from k whose chance is low and stays low for the next step too (a gap of 5 minutes isn't a stop)
+    const lowFrom = k => { for (let i = k; i < P.length; i++) if (P[i] < MAYBE && (i + 1 >= P.length || P[i + 1] < MAYBE)) return i; return -1; };
+    const when = (i, verb) => min(i) <= SURE_MIN ? `${verb} בעוד כ-${min(i)} דקות` : `עשוי ${verb.replace(/^צפוי /, '')} בעוד כ-${min(i)} דקות (הערכה גסה)`;
     let say;
     if (wet(now)) {
-      const e = dryFrom(0);
-      say = e < 0 ? 'יורד גשם, וכנראה יימשך לפחות שעה' : e === 0 ? 'יורד גשם, וצפוי להיפסק בדקות הקרובות' : `יורד גשם, וצפוי להיפסק בעוד כ-${min(e)} דקות`;
+      const e = lowFrom(0);
+      say = e < 0 ? (P.every(p => p >= LIKELY) ? 'יורד גשם, וכנראה יימשך לפחות שעה' : 'יורד גשם, וכנראה יימשך, אולי עם הפסקות')
+        : e <= 1 ? 'יורד גשם, וצפוי להיפסק בדקות הקרובות' : min(e) > 45 ? 'יורד גשם, וכנראה יימשך רוב השעה הקרובה'
+        : 'יורד גשם, ו' + when(e, 'צפוי להיפסק');
     } else {
-      const s = fc.findIndex(wet);
-      if (s < 0) say = 'לא צפוי גשם בשעה הקרובה';
-      else {
-        const e = dryFrom(s);
-        say = (s === 0 ? 'גשם צפוי להתחיל בדקות הקרובות' : `גשם צפוי להגיע בעוד כ-${min(s)} דקות`) +
-          (e > 0 ? ` ולהימשך כ-${(e - s) * st} דקות` : '');
-      }
+      const s = P.findIndex(p => p >= LIKELY), top = Math.max(...P);
+      if (s >= 0) {
+        const e = lowFrom(s);
+        say = (s <= 1 ? 'גשם צפוי להתחיל בדקות הקרובות' : 'גשם ' + when(s, 'צפוי להגיע')) +
+          (e > 0 && min(e) <= 45 ? ` ולהימשך כ-${(e - s) * st} דקות` : '');
+      } else if (top >= MAYBE) {
+        const m = P.indexOf(top);
+        say = `ייתכן גשם בשעה הקרובה (סיכוי של כ-${pct(top)}, בעוד כ-${min(m)} דקות)`;
+      } else say = top >= 0.05 ? 'לא צפוי גשם בשעה הקרובה, אבל יש גשם באזור' : 'לא צפוי גשם בשעה הקרובה';
     }
     const M = Rd.motion, mv = M && M.kmh >= 5 ? `העננים נעים ${DIRS[Math.round(M.dir / 45) % 8]} בכ-${M.kmh} קמ״ש` : '';
     const past = Rd.past.slice(-7, -1);
-    const sq = (v, cls, t) => `<i class="${R.iClass(v)} ${cls}" title="${t} · ${v >= 0.05 ? R.iLabel(v) + ' · ' : ''}${R.fmtMM(v)} מ״מ לשעה"></i>`;
+    const sq = (v, cls, t, op) => `<i class="${R.iClass(v)} ${cls}"${op != null ? ` style="opacity:${op.toFixed(2)}"` : ''} title="${t} · ${v >= 0.05 ? R.iLabel(v) + ' · ' : ''}${R.fmtMM(v)} מ״מ לשעה"></i>`;
+    // a forecast square: the rain at the point when the chance is real, as faint as the chance is low
+    const fsq = (v, p, i) => {
+      const shown = p >= 0.15 ? Math.max(v, RADAR_WET) : 0;
+      return sq(shown, 'rf', `בעוד ${min(i)} דק׳, סיכוי לגשם כ-${pct(p)} (הערכה)`, shown ? 0.3 + 0.7 * Math.min(1, p) : null);
+    };
     const cells = past.map((v, i) => sq(v, 'rp', `לפני ${(past.length - i) * st} דק׳`)).join('') + sq(now, 'rn', R.esc(Rd.time.slice(11)) + ', המכ״ם האחרון') +
-      fc.map((v, i) => sq(v, 'rf', `בעוד ${min(i)} דק׳ (הערכה)`)).join('');
-    const n = past.length + 1 + fc.length, at = k => `style="grid-column:${k}"`;
+      Rd.fc.map((v, i) => fsq(v, P[i], i)).join('');
+    const n = past.length + 1 + Rd.fc.length, at = k => `style="grid-column:${k}"`;
+    const notes = radarNotes(Rd, wet(now) || Math.max(...P) >= MAYBE);
     return `<div class="radarb"><div><b>מכ״ם:</b> ${say}.${mv ? ` <span class="muted small">${mv}.</span>` : ''}</div>
       <div class="rstrip" style="--n:${n}">${cells}</div>
       <div class="rstrip rax muted" style="--n:${n}" aria-hidden="true"><span ${at(1)}>-30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(n)}>+60 דק׳</span></div>
-      <span class="muted small">נתוני מכ״ם: השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. ההמשך הוא הערכה של האתר לפי תנועת העננים ברבע השעה האחרונה, והשירות המטאורולוגי אינו אחראי לה.</span></div>`;
+      ${notes.length ? `<ul class="rnotes small">${notes.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
+      <span class="muted small">נתוני מכ״ם: השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. ההמשך הוא הערכה של האתר לפי תנועת העננים ברבע השעה האחרונה, והשירות המטאורולוגי אינו אחראי לה. משבצת חיוורת פחות בטוחה.</span></div>`;
+  }
+
+  /** Caveats under the radar sentence, each only when the data shows it: what the forecast of half an hour ago said
+   *  for now here, how the forecasts did over the country in the last hour, scattered showers, rain on its way
+   *  growing or dying out, and the radar against the nearest gauge. `rainy`: rain now or in the coming hour. */
+  function radarNotes(Rd, rainy) {
+    const out = [], wet = v => v != null && v >= RADAR_WET, nowV = Rd.past[Rd.past.length - 1];
+    if (Rd.hind != null && wet(Rd.hind) !== wet(nowV))
+      out.push(wet(Rd.hind) ? 'לפני חצי שעה ההערכה צפתה כאן גשם עכשיו, ובפועל יבש. כדאי להתייחס גם להערכה הנוכחית בזהירות.'
+        : 'לפני חצי שעה ההערכה צפתה כאן יבש עכשיו, ובפועל יורד גשם. כדאי להתייחס גם להערכה הנוכחית בזהירות.');
+    const K = Rd.skill;
+    if (rainy && K && K['30'] != null && K.n >= 6) {
+      if (K['30'] < K.useful) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ פחות טוב מהרגיל. כדאי לבדוק שוב בעוד רבע שעה.');
+      else if (K['30'] >= K.useful + 0.15) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ טוב.');
+    }
+    if (rainy && Rd.area > 0 && Rd.area < 0.15)
+      out.push('ממטרים מפוזרים: כל ממטר קטן, אז מעבר לרבע השעה הקרובה התזמון כאן לא מדויק.');
+    if (rainy && Rd.trend != null) {
+      if (Rd.trend >= 1.5) out.push('הגשם שבדרך לכאן התחזק בחצי השעה האחרונה. ההערכה לא מניחה שימשיך להתחזק, אז ייתכן יותר גשם.');
+      else if (Rd.trend <= 0.67) out.push('הגשם שבדרך לכאן נחלש בחצי השעה האחרונה. ההערכה לא מניחה שימשיך להיחלש, אז ייתכן פחות גשם.');
+    }
+    // the radar against the nearest gauge, at the gauge: rain the radar sees for half the hour that the gauge
+    // doesn't measure is likely evaporating on the way down; rain the gauge measures that the radar never sees, missed
+    const G = data.gauge, h = G && G.now && G.now.r60 != null && R.radar.history(Rd.j, G.st.lat, G.st.lon);
+    if (h) {
+      const nw = h.slice(-12).filter(wet).length;
+      if (nw >= 6 && G.now.r60 === 0)
+        out.push(`בשעה האחרונה המכ״ם הראה גשם ליד מד הגשם ב${R.esc(G.st.he)}, אבל המד לא מדד כלום. ייתכן שחלק מהגשם מתאדה לפני שהוא מגיע לקרקע.`);
+      else if (nw === 0 && G.now.r60 >= 1)
+        out.push(`בשעה האחרונה מד הגשם ב${R.esc(G.st.he)} מדד ${R.fmtMM(G.now.r60)} מ״מ, אבל המכ״ם לא ראה שם גשם. ייתכן שהמכ״ם מפספס כאן חלק מהגשם.`);
+    }
+    return out;
   }
 
   /** Today only: the models against the gauge in the last two hours. When most models had rain there and the
