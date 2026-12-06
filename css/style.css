@@ -466,3 +466,4 @@ svg.wx{display:block;flex:none}
 .rstrip.rax span{white-space:nowrap;justify-self:center}
 .rstrip.rax span:first-child{justify-self:start}.rstrip.rax span:last-child{justify-self:end}
 .rnotes{margin:2px 0 0;padding-inline-start:18px;display:flex;flex-direction:column;gap:2px}
+.rstrip i.r2{border-radius:2px;height:10px;align-self:center}

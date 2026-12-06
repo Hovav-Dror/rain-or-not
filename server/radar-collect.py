@@ -16,7 +16,8 @@ Method (the usual "advection nowcast"): rain cells are assumed to keep moving as
 without growing or decaying. The motion is found by block matching (each ~50 km block of the newest frame against
 the frame 15 minutes earlier, on a ~5 km grid), from up to three pairs of frames, then smoothed into a field so
 different parts of the country can move differently. Each forecast step traces every cell back along that field
-and reads the newest frame there. Good for half an hour, rough by an hour; showers that form or die out are missed.
+and reads the newest frame there. Good for half an hour, rough by an hour, and by two only for wide organised rain; showers that form or die out
+are missed.
 
 Writes into DATA (default /srv/static/weather-data):
   public/radar/now.json   {"time": newest frame (local "YYYY-MM-DDTHH:MM"), "issued": UTC, "status": "ok" | "off",
@@ -24,6 +25,8 @@ Writes into DATA (default /srv/static/weather-data):
                            level, mm/h], "colors": [IMS colour of each level], "step": 5,
                            "past": [{"t", "d"}, ...] the last hour of frames, oldest first, ending with the newest,
                            "fc": [{"t", "d"}, ...] 12 forecast frames, 5..60 minutes after "time",
+                           "fc2": [{"t", "lead", "d"}, ...] the second hour every 15 minutes (75..120), which the page
+                                  shows only while the last hour's 60-minute forecasts did well (see `recent_skill`),
                            "motion": {"kmh", "dir"} the typical motion (dir: degrees the rain moves towards, 0 = north),
                            "hind": {"lead": 30, "d"} the forecast made 30 minutes ago for the newest frame (see `hind`),
                            "skill": how the extrapolation did in the last hour (see `recent_skill`)}
@@ -31,7 +34,7 @@ Writes into DATA (default /srv/static/weather-data):
                           ...] with level 0 = dry and k = at least levels[k-1] mm/h.
   public/radar/verify/<YYYY-MM>.jsonl   the verification log: one line per new frame with rain over Israel, scoring the
                           forecasts made 10, 20, 30, 45 and 60 minutes earlier against it (see `verify`).
-  raw/radar-fc/<YYYYMMDDHHMM>.json.gz   those leads of each forecast, kept 2 hours, for the verification.
+  raw/radar-fc/<YYYYMMDDHHMM>.json.gz   those leads of each forecast, kept 3 hours, for the verification.
   raw/radar/<YYYYMMDDHHMM>.json.gz   decoded frames (rain rate per cell, mm/h x 100), kept 6 hours, so each run
                           downloads only the new frames.
 public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it into each release).
@@ -49,7 +52,9 @@ FILE_BASE = 'https://ims.gov.il'
 BOX = {'n': 34.5318966003582659, 's': 29.4468656950938161, 'w': 31.7662931774178858, 'e': 37.864813247553009}
 CELL = 4          # pixels per grid cell (about 2.4 km)
 STEP = 5          # minutes between frames
-LEADS = 12        # forecast steps (an hour)
+LEADS = 24        # forecast steps (two hours; now.json has the first hour every 5 minutes, the second every LONG_STEP)
+FC_LEADS = 12     # steps in now.json's "fc"
+LONG_STEP = 15    # minutes between the "fc2" frames (65..120 minutes)
 PAST = 12         # past frames kept in now.json besides the newest (an hour)
 PAIR = 15         # minutes between the two frames of a motion pair
 BLOCK, STRIDE, SEARCH = 10, 5, 7   # motion: block and stride in coarse cells (2 cells each), search +-SEARCH per PAIR
@@ -60,11 +65,11 @@ KEEP_H = 6
 # cell (hits / misses / false alarms) and as the fraction of wet cells in a square of WINS cells around each cell
 # (Fractions Skill Score: a shower forecast a few km off still counts). "Persistence", the frame at issue time taken
 # as the forecast, is scored the same way: the extrapolation is only worth something where it beats it.
-VLEADS = (10, 20, 30, 45, 60)      # minutes
+VLEADS = (10, 20, 30, 45, 60, 90, 120)   # minutes
 VTHR = (0.2, 1.0)                  # mm/h
 VWINS = (5, 11)                    # cells: about 12 and 26 km
 VBOX = {'n': 33.4, 's': 30.8, 'w': 34.0, 'e': 35.9}
-FC_KEEP_H = 2
+FC_KEEP_H = 3
 
 
 def get(url, tries=3):
@@ -347,7 +352,9 @@ def run():
     out.update({'status': 'ok', 'time': local_time(last), 'step': STEP,
                 'grid': dict(BOX, nx=nx, ny=ny, proj='merc'), 'levels': levels, 'colors': colors,
                 'past': [{'t': local_time(t), 'd': rle(frames[t], levels)} for t in past],
-                'fc': [{'t': local_time(last + dt.timedelta(minutes=STEP * (k + 1))), 'd': rle(fc[k], levels)} for k in range(LEADS)],
+                'fc': [{'t': local_time(last + dt.timedelta(minutes=STEP * (k + 1))), 'd': rle(fc[k], levels)} for k in range(FC_LEADS)],
+                'fc2': [{'t': local_time(last + dt.timedelta(minutes=L)), 'lead': L, 'd': rle(fc[L // STEP - 1], levels)}
+                        for L in range(FC_LEADS * STEP + LONG_STEP, LEADS * STEP + 1, LONG_STEP)],
                 'motion': mot, **{k: v for k, v in extra.items() if v}})
     save(f'{DATA}/public/radar/now.json', out)
     print(f'radar {local_time(last)}: {len(frames)} frames, {len(past)} past, motion {mot}')
@@ -422,10 +429,14 @@ def verify(frames, last):
     for L in VLEADS:
         t0 = last - dt.timedelta(minutes=L)
         path = f'{DATA}/raw/radar-fc/{t0:%Y%m%d%H%M}.json.gz'
-        if t0 not in frames or not os.path.exists(path): continue
+        old = f'{DATA}/raw/radar/{t0:%Y%m%d%H%M}.json.gz'   # IMS lists two hours: older frames come from raw/
+        if not os.path.exists(path) or (t0 not in frames and not os.path.exists(old)): continue
         with gzip.open(path) as fh: j = json.load(fh)
+        if str(L) not in j['leads']: continue   # made before this lead was kept
         fc = crop([[v / 100 for v in row] for row in j['leads'][str(L)]])
-        pers = crop(frames[t0])
+        if t0 in frames: pers = crop(frames[t0])
+        else:
+            with gzip.open(old) as fh: pers = crop([[v / 100 for v in row] for row in json.load(fh)])
         e = {'wet0': round(frac(wet(pers, VTHR[0])), 4), 'kmh': (j.get('motion') or {}).get('kmh')}
         for thr in VTHR:
             ob, ofr = ofrs[thr]
@@ -454,7 +465,7 @@ def hind(last, levels):
 
 def recent_skill(last, minutes=60):
     """How the extrapolation did over VBOX in the last hour, at 0.2 mm/h on the ~12 km scale: {"n", "wet",
-    "30": FSS, "60": FSS, "useful": 0.5 + wet / 2 (the usual bar for a forecast worth having)}, or None."""
+    "30", "60", "120": FSS, "useful": 0.5 + wet / 2 (the usual bar for a forecast worth having)}, or None."""
     path = f'{DATA}/public/radar/verify/{last:%Y-%m}.jsonl'
     if not os.path.exists(path): return None
     with open(path, 'rb') as fh:
@@ -466,7 +477,7 @@ def recent_skill(last, minutes=60):
     out = {'n': len(lines), 'wet': round(sum(x['wet'] for x in lines) / len(lines), 3)}
     out['useful'] = round(0.5 + out['wet'] / 2, 3)
     w = VWINS[0]
-    for L in (30, 60):
+    for L in (30, 60, 120):
         es = [x['leads'][str(L)][str(VTHR[0])]['fc'][f'fss{w}'] for x in lines if str(L) in x['leads']]
         b = sum(e[1] for e in es)
         if es and b: out[str(L)] = round(1 - sum(e[0] for e in es) / b, 3)

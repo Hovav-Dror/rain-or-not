@@ -406,13 +406,46 @@
     };
     const cells = past.map((v, i) => sq(v, 'rp', `לפני ${(past.length - i) * st} דק׳`)).join('') + sq(now, 'rn', R.esc(Rd.time.slice(11)) + ', המכ״ם האחרון') +
       Rd.fc.map((v, i) => fsq(v, P[i], i)).join('');
-    const n = past.length + 1 + Rd.fc.length, at = k => `style="grid-column:${k}"`;
+    // the second hour, after a gap: the radar's own extrapolation when it has been doing well, else the models
+    const H2 = secondHour(Rd), h1 = past.length + 1 + Rd.fc.length, n = h1 + (H2 ? 1 + H2.cells.length : 0);
+    const cells2 = H2 ? '<span></span>' + H2.cells.map(c => {
+      const shown = c.p >= 0.15 ? Math.max(c.v, RADAR_WET) : 0;
+      return sq(shown, 'rf r2', `בעוד ${c.lead} דק׳, סיכוי לגשם כ-${pct(c.p)} (${H2.radar ? 'הערכה גסה' : 'לפי המודלים'})`, shown ? 0.3 + 0.7 * Math.min(1, c.p) : null);
+    }).join('') : '';
+    const at = k => `style="grid-column:${k}"`;
     const notes = radarNotes(Rd, wet(now) || Math.max(...P) >= MAYBE);
-    return `<div class="radarb"><div><b>מכ״ם:</b> ${say}.${mv ? ` <span class="muted small">${mv}.</span>` : ''}</div>
-      <div class="rstrip" style="--n:${n}">${cells}</div>
-      <div class="rstrip rax muted" style="--n:${n}" aria-hidden="true"><span ${at(1)}>-30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(n)}>+60 דק׳</span></div>
+    let say2 = '';
+    if (H2) {
+      const top = Math.max(...H2.cells.map(c => c.p)), src = H2.radar ? 'לפי המשך תנועת הגשם, שפגעה טוב בשעה האחרונה' : 'לפי המודלים';
+      say2 = (top < 0.15 ? 'בשעה שאחריה כנראה יבש' : top >= LIKELY ? 'בשעה שאחריה כנראה יירד גשם' : 'בשעה שאחריה ייתכן גשם') +
+        ` <span class="muted small">(${top >= 0.15 && top < LIKELY ? `סיכוי של עד כ-${pct(top)}, ` : ''}${src})</span>.`;
+      // the radar only moves the rain it sees: when the models expect much more (new rain forming) or much less, say so
+      if (H2.radar && H2.models) {
+        const mt = Math.max(...H2.models.map(c => c.p));
+        if (Math.abs(mt - top) >= 0.4) say2 += ` <span class="muted small">המודלים צופים לשעה הזאת סיכוי של כ-${pct(mt)}${mt > top ? ', אולי לגשם שעוד לא נוצר' : ''}.</span>`;
+      }
+    }
+    return `<div class="radarb"><div><b>מכ״ם:</b> ${say}.${mv ? ` <span class="muted small">${mv}.</span>` : ''}${say2 ? ' ' + say2 : ''}</div>
+      <div class="rstrip" style="--n:${n}">${cells}${cells2}</div>
+      <div class="rstrip rax muted" style="--n:${n}" aria-hidden="true"><span ${at(1)}>-30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(h1)}>+60${H2 ? '' : ' דק׳'}</span>${H2 ? `<span ${at(n)}>+2 שע׳</span>` : ''}</div>
       ${notes.length ? `<ul class="rnotes small">${notes.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
       <span class="muted small">נתוני מכ״ם: השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. ההמשך הוא הערכה של האתר לפי תנועת העננים ברבע השעה האחרונה, והשירות המטאורולוגי אינו אחראי לה. משבצת חיוורת פחות בטוחה.</span></div>`;
+  }
+
+  /** The hour after the radar's first: [{lead, p, v}] every 15 minutes (75..120). From the radar's extrapolation
+   *  while it has been doing well (R.radar.longOk) and the rain here is wide and steady; otherwise from the pooled
+   *  ensemble members' chance for that clock hour. null when neither is at hand. */
+  function secondHour(Rd) {
+    const mem = members();
+    let models = [75, 90, 105, 120].map(lead => {
+      const { date, h } = R.radar.plus(Rd.time, lead - 8);   // the clock hour holding most of the quarter
+      const vals = mem.map(s => s.get(date, h)).filter(x => x != null), w = vals.filter(x => x >= NOT_DRY);
+      return vals.length < 20 ? null : { lead, p: w.length / vals.length, v: w.length ? R.median(w) : 0 };
+    });
+    if (!models.every(Boolean)) models = null;
+    if (R.radar.longOk(Rd.j) && Rd.area >= 0.15 && (Rd.trend == null || (Rd.trend > 0.67 && Rd.trend < 1.5)) && Rd.fc2.length)
+      return { radar: true, models, cells: Rd.fc2.map(c => ({ lead: c.lead, p: c.chance, v: c.v })) };
+    return models ? { radar: false, cells: models } : null;
   }
 
   /** Caveats under the radar sentence, each only when the data shows it: what the forecast of half an hour ago said

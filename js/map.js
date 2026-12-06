@@ -339,7 +339,9 @@
   }
 
   /* ---------- the rain radar view ---------- */
-  const rFrames = () => [...radar.past.map(f => ({ f, k: 'past' })), ...radar.fc.map(f => ({ f, k: 'fc' }))];
+  // the second hour (every 15 minutes) only while the hour-ahead forecasts have been doing well (R.radar.longOk)
+  const rFrames = () => [...radar.past.map(f => ({ f, k: 'past', lead: 0 })), ...radar.fc.map((f, i) => ({ f, k: 'fc', lead: (i + 1) * radar.step })),
+    ...(R.radar.longOk(radar) ? radar.fc2.map(f => ({ f, k: 'fc', lead: f.lead })) : [])];
   function refreshRadar() {
     R.radar.load().then(r => {
       const old = radar; radar = r;
@@ -351,7 +353,7 @@
   function renderRadar() {
     const fr = rFrames(), ni = radar.past.length - 1, pct = ni / Math.max(1, fr.length - 1) * 100;
     R.$('#map-out').innerHTML = `
-      <div class="map-ctl"><span class="muted small">שעה אחורה ושעה קדימה, כל 5 דקות</span>
+      <div class="map-ctl"><span class="muted small">שעה אחורה ו${R.radar.longOk(radar) ? 'שעתיים קדימה (השעה השנייה כל רבע שעה)' : 'שעה קדימה, כל 5 דקות'}</span>
         <button type="button" class="chip" data-rgo="now">עכשיו</button></div>
       <div class="map-time">
         <button type="button" class="chip" id="radar-play" data-rgo="play" aria-label="הפעלה">▶</button>
@@ -370,8 +372,9 @@
         `<span><i style="background:${rateCols[i]}"></i>${t} <small class="muted" dir="ltr">${RATE[i + 1] ? v + '–' + RATE[i + 1][0] : v + '+'}</small></span>`).join('')}</div>
       <p class="muted small">עד ${R.esc(radar.time.slice(11))}: מכ״ם הגשם של השירות המטאורולוגי, כל 5 דקות, ברשת של כ-2.5 ק״מ.
         אחרי זה: הערכה של האתר, שמזיזה את הגשם האחרון לפי תנועת העננים ברבע השעה האחרונה${radar.motion && radar.motion.kmh >= 5 ? ` (כ-${radar.motion.kmh} קמ״ש)` : ''}.
-        היא לא רואה גשם שנוצר או נחלש בדרך, ולכן סבירה לחצי שעה וגסה יותר לשעה.
-        השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
+        היא לא רואה גשם שנוצר או נחלש בדרך, ולכן סבירה לחצי שעה וגסה יותר לשעה. ככל שמתרחקים, הגשם מוצג חיוור יותר,
+        והעיגול המקווקו סביב המקום מראה כמה רחוק ההערכה עלולה לטעות במיקום. החץ מראה לאן נע הגשם.
+        ${R.radar.longOk(radar) ? 'השעה השנייה מוצגת כי בשעה האחרונה ההערכות לשעה קדימה פגעו טוב. ' : ''}השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
     drawRadar();
   }
   function drawRadar() {
@@ -383,15 +386,17 @@
     if (tag) {
       const k = rIdx < ni ? 'past' : rIdx === ni ? 'now' : 'future';
       tag.className = 'map-tag ' + k;
-      tag.textContent = k === 'past' ? 'מכ״ם' : k === 'now' ? 'המכ״ם האחרון' : `הערכה, +${(rIdx - ni) * radar.step} דק׳`;
+      tag.textContent = k === 'past' ? 'מכ״ם' : k === 'now' ? 'המכ״ם האחרון' : `הערכה${cur.lead > 60 ? ' גסה' : ''}, +${cur.lead} דק׳`;
     }
     const cv = R.$('#map-out canvas'); if (!cv) return;
     const one = cv.closest('.mapone');
     cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';
     const G = radar.grid, u = R.radar.cells(cur.f), m = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
     const mn = m(G.n), ms = m(G.s);
+    const lead = cur.lead;
     base(cv, [], (g, W, H) => {
       const step = 2;
+      g.globalAlpha = lead ? Math.max(0.35, 1 - lead / 150) : 1;   // the further ahead, the fainter
       for (let py = 0; py < H; py += step) {
         const lat = BOX.n - (py + step / 2) / H * (BOX.n - BOX.s);
         const cy = Math.floor((mn - m(lat)) / (mn - ms) * G.ny); if (cy < 0 || cy >= G.ny) continue;
@@ -404,7 +409,29 @@
           if (c) { g.fillStyle = c; g.fillRect(px, py, step, step); }
         }
       }
+      g.globalAlpha = 1;
     });
+    // over the map: how far off the forecast may be around the chosen place, and which way the rain moves
+    const g = cv.getContext('2d'), W = cv.clientWidth, H = W / ASPECT;
+    const X = lon => (lon - BOX.w) / (BOX.e - BOX.w) * W, Y = lat => (BOX.n - lat) / (BOX.n - BOX.s) * H, kmPx = H / ((BOX.n - BOX.s) * 111.2);
+    const L = R.state.loc;
+    if (lead && L) {
+      g.setLineDash([4, 3]); g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.85)';
+      g.beginPath(); g.arc(X(L.lon), Y(L.lat), R.radar.reach(lead) * kmPx, 0, 7); g.stroke(); g.setLineDash([]);
+    }
+    const M = radar.motion;
+    if (M && M.kmh >= 5) {
+      const a = M.dir * Math.PI / 180, cx = 34, cy = 30, len = 18, dx = Math.sin(a) * len, dy = -Math.cos(a) * len;
+      g.strokeStyle = '#ffffff'; g.fillStyle = '#ffffff'; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(cx - dx, cy - dy); g.lineTo(cx + dx, cy + dy); g.stroke();
+      const h = 7, b = Math.atan2(dy, dx);
+      g.beginPath(); g.moveTo(cx + dx, cy + dy);
+      g.lineTo(cx + dx - h * Math.cos(b - 0.5), cy + dy - h * Math.sin(b - 0.5));
+      g.lineTo(cx + dx - h * Math.cos(b + 0.5), cy + dy - h * Math.sin(b + 0.5)); g.closePath(); g.fill();
+      g.font = '11px Heebo, sans-serif'; g.textAlign = 'center'; g.direction = 'rtl';
+      g.strokeStyle = 'rgba(10,19,34,.9)'; g.lineWidth = 3; g.strokeText(`${M.kmh} קמ״ש`, cx, cy + 34);
+      g.fillText(`${M.kmh} קמ״ש`, cx, cy + 34);
+    }
   }
   function playR() {
     const last = rFrames().length - 1;

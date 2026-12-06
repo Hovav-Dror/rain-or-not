@@ -17,7 +17,13 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
   has a chance of rain: the share of wet cells within a radius that grows with the lead (2.5 km + 0.15 km a minute), the
   squares fade as it drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
   forecast of half an hour ago said for now here, how the forecasts did over the country in the last hour, scattered
-  showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses)
+  showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses).
+  After the hour, four 15-minute squares (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
+  while the hour-ahead forecasts did well in the last hour (FSS of the 60-minute forecast above 0.5 + wet/2, at least 6
+  checks) and the rain here is wide and steady; otherwise from the pooled ensemble members' chance for that clock hour.
+  When the radar's second hour and the models differ by 40 points or more, the sentence says what the models expect.
+  The map's radar view gets the second hour on the same condition, fades the rain the further ahead it is, draws a
+  dashed circle of the forecast's position error around the chosen place, and an arrow of the rain's motion
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
 - Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
@@ -96,6 +102,7 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   persistence (the old frame as the forecast). One line per frame with rain goes to `public/radar/verify/<month>.jsonl`
   (hit/miss/false-alarm counts and Fractions Skill Score sums at ~12 and ~26 km, at 0.2 and 1 mm/h).
   `python3 radar-collect.py report [days]` prints the scores by lead, split into scattered and widespread rain.
+  The extrapolation runs two hours; now.json has the first every 5 minutes (`fc`) and the second every 15 (`fc2`).
   now.json also carries `hind` (the forecast made 30 minutes ago for the newest frame) and `skill` (FSS of the
   30- and 60-minute forecasts over the last hour, with the usual bar of 0.5 + wet/2), for the caveats.
   The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.

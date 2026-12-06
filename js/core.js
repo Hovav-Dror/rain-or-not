@@ -376,6 +376,11 @@ window.R = window.R || {};
         const p = share(R.radar.disc(j, f, lat, lon, R.radar.reach((i + 1) * j.step)));
         return i < 2 && fc[i] >= wetMin ? Math.max(p, 0.5) : p;         // wet at the point in the next 10 minutes: at least even odds
       });
+      // the second hour (every 15 minutes): the typical rain of the wet cells within reach, and their share
+      const fc2 = (j.fc2 || []).map(f => {
+        const a = R.radar.disc(j, f, lat, lon, R.radar.reach(f.lead)), w = a.filter(v => v >= wl).sort((x, y) => x - y);
+        return { lead: f.lead, t: f.t, chance: share(a), v: w.length ? R.radar.rate(j, w[w.length >> 1]) : 0 };
+      });
       const now = j.past[j.past.length - 1], area = share(R.radar.disc(j, now, lat, lon, 25));
       // the rain heading here: around the point it comes from in 30 minutes, now and 30 minutes earlier
       let trend = null;
@@ -387,7 +392,15 @@ window.R = window.R || {};
       const old = j.past.length > 6 ? j.past[j.past.length - 7] : null;
       if (old) { const a = back(30, now), b = back(60, old); if (Math.max(a, b) >= 15) trend = (a + 1) / (b + 1); }
       const hind = j.hind ? pt(j.hind) : null;
-      return { time: j.time, step: j.step, j, past: j.past.map(pt), fc, chance, area, trend, hind, motion: j.motion, skill: j.skill || null };
+      return { time: j.time, step: j.step, j, past: j.past.map(pt), fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
+    },
+    /** whether the second hour of the extrapolation is worth showing: the hour-ahead forecasts did well over the
+     *  country in the last hour (at least 6 checks, FSS above the usual bar) */
+    longOk: j => !!(j && j.fc2 && j.fc2.length && j.skill && j.skill.n >= 6 && j.skill['60'] != null && j.skill['60'] >= j.skill.useful),
+    /** local wall clock "YYYY-MM-DDTHH:MM" plus minutes -> {date, h, m} (DST shifts ignored) */
+    plus(t, min) {
+      const d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10), +t.slice(11, 13), +t.slice(14, 16)) + min * 6e4);
+      return { date: d.toISOString().slice(0, 10), h: d.getUTCHours(), m: d.getUTCMinutes() };
     },
     /** the radar's rain at a place over the last hour: [mm/h, ... newest] (null outside the box) */
     history: (j, lat, lon) => R.radar.cell(j.grid, lat, lon) < 0 ? null : j.past.map(f => R.radar.point(j, f, lat, lon))
