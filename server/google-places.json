@@ -1,0 +1,8 @@
+{
+  "hours": 48,
+  "archive": false,
+  "places": [
+    {"id": "ramat-aviv", "name": "רמת אביב", "lat": 32.1133, "lon": 34.8044},
+    {"id": "ramat-hasharon", "name": "רמת השרון", "lat": 32.1461, "lon": 34.8394}
+  ]
+}

@@ -41,7 +41,10 @@
       const [f, t] = b.dataset.btPreset.split('-').map(Number);
       R.$('#bt-from').value = f; R.$('#bt-to').value = t;
     }));
-    R.$('#bt-out').addEventListener('change', e => { if (e.target.id === 'bt-lead' && last) renderHourly(e.target.value); });
+    R.$('#bt-out').addEventListener('change', e => {
+      if (e.target.id === 'bt-lead' && last) renderHourly(e.target.value);
+      if (e.target.id === 'bt-score') { R.settings.scoreMode = e.target.value; R.saveSettings(); if (last) render(); if (R.stats && R.stats.rerender) R.stats.rerender(); }
+    });
     R.$('#bt-out').addEventListener('click', e => {
       if (!last) return;
       const t = e.target.closest('[data-tview]'), h = e.target.closest('[data-bhview]');
@@ -78,14 +81,16 @@
     R.$('#bt-date').max = R.addDays(R.todayStr(), 1);  // the page may have stayed open past midnight
     try {
       const subP = subDay(loc, ms, date, from, to);  // independent of the requests below, so it loads alongside them
-      const [prev, live, truthJ, gauge] = await Promise.all([
+      const [prev, live, truthJ, gauge, imsL, imsF, gL, gF] = await Promise.all([
         R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.previous(loc, srcId(m, date), date, lastDay, MAX_LEAD, VARS), { ttl: 36e5 })])),
         // Window not over: the latest forecast comes from the live API, exactly as the forecast tab fetches it
         // (same URL, so the same cached answer). The Previous Runs API can still hold an older run for hours
         // that have not come yet (for ICON it repeated the day-before run).
         pending ? R.allSettled(ms.map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id))])) : null,
         R.fetchJSON(R.api.archive(loc, date, lastDay, R.truthModel(truthId), VARS), { ttl: 36e5 }).catch(e => ({ _error: e.message })),
-        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null
+        truthId === 'ims_gauge' ? R.ims.gauge(loc) : null,
+        R.ims.leads(loc), pending ? R.ims.forecast(loc) : null,
+        R.google.leads(loc), pending ? R.google.forecast(loc) : null
       ]);
       // forecasts[model][lead] = {vals,total,tvals,avals}
       const fc = {}, stale = new Set();
@@ -112,6 +117,26 @@
           if (vals.some(v => v != null)) fc[m.id][0] = { vals, total: R.sumVals(vals, true).total, tvals: lat('temperature_2m'), avals: lat('apparent_temperature') };
         }
       });
+      // IMS and Google, from the forecasts archived on our server: rain only for past runs.
+      const ext = [];
+      const extCol = (col, L_, F_) => {
+        if (!L_ && !F_) return;
+        const nul = R.windowVals(null, date, from, to);
+        const rows = Array.from({ length: MAX_LEAD + 1 }, (_, L) => {
+          if (L === 0 && F_) {
+            const v = R.windowVals(F_.ser.rain, date, from, to);
+            return { vals: v, total: R.sumVals(v, true).total, tvals: R.windowVals(F_.ser.temp, date, from, to), avals: F_.ser.feel ? R.windowVals(F_.ser.feel, date, from, to) : nul };
+          }
+          const v = L_ ? R.windowVals({ get: (d, h) => L_.rain(L, d, h) }, date, from, to) : nul;
+          return { vals: v, total: R.sumVals(v, true).total, tvals: nul, avals: nul };
+        });
+        if (!rows.some(x => x.vals.some(v => v != null))) return;
+        const where = L_ || F_;
+        fc[col.id] = rows;
+        ext.push(Object.assign({}, col, { place: where.place, km: where.km }));
+      };
+      extCol(R.IMS_COL, imsL, imsF);
+      extCol(R.GOOGLE_COL, gL, gF);
       const fcH = await subP;
       if (me !== runId) return;
       const tj = truthJ && !truthJ._error ? truthJ : null;
@@ -153,7 +178,7 @@
         }
       }
       const errs = ms.filter(m => prev[m.id] && prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
-      last = { date, from, to, ms, fc, fcH, truth, errs, pending, stale: [...stale] };
+      last = { date, from, to, ms, cols: ext.concat(ms), ext, fc, fcH, truth, errs, pending, stale: [...stale] };
       render();
     } catch (e) {
       if (me === runId) out.innerHTML = R.errorBox('שגיאה: ' + e.message);
@@ -190,18 +215,24 @@
   }
 
   function render() {
-    const { date, from, to, ms, fc, truth, errs, pending, stale } = last;
+    const { date, from, to, ms, cols, ext, fc, truth, errs, pending, stale } = last;
     const thr = R.settings.threshold;
     const out = R.$('#bt-out');
     const tw = truth.total == null ? null : truth.total >= thr;
-    const ok = v => v == null || tw == null ? null : (v >= thr) === tw;
+    // Timing modes need the actual rain hour by hour; a total typed in by hand can only be judged as a total.
+    let mode = R.scoreMode();
+    const hourlyTruth = truth.vals && truth.vals.length && truth.vals.every(v => v != null);
+    const fellBack = (mode === 'blocks' || mode === 'hourly') && !hourlyTruth;
+    if (fellBack) mode = 'total';
+    const judge = e => tw == null || !e ? null : R.scoreFc(e, truth, mode, thr);
+    const ok = e => { const j = judge(e); return j == null ? null : R.scoreMark(j.s) === 'ok'; };
 
     // "Locked in" lead: the earliest lead from which the model stayed correct all the way to the event.
-    const summary = ms.map(m => {
+    const summary = cols.map(m => {
       let lock = -1, noOlder = false, gap = false;
       for (let L = 0; L <= MAX_LEAD; L++) {
         if (fc[m.id][L].stale) continue;  // unknown run: neither right nor wrong
-        const r = ok(fc[m.id][L].total);
+        const r = ok(fc[m.id][L]);
         if (r === true) { lock = L; continue; }
         gap = r === null;  // no forecast at this lead, as opposed to a wrong one
         // Stopped because the model's range ends here (no older runs), not because it was wrong.
@@ -211,13 +242,15 @@
       const avail = fc[m.id].filter(x => x.total != null).length;
       const errs = fc[m.id].map(x => x.total == null || truth.total == null ? null : Math.abs(x.total - truth.total)).filter(x => x != null);
       const mae = errs.length ? errs.reduce((a, b) => a + b, 0) / errs.length : null;
+      const sc = fc[m.id].map(x => x.stale ? null : judge(x)).filter(Boolean);
+      const avgS = sc.length ? sc.reduce((a, x) => a + x.s, 0) / sc.length : null;
       // A model that was right in every run it has ranks with those right all week.
       const rank = noOlder && lock >= 0 ? MAX_LEAD : lock;
-      return { m, lock, noOlder, gap, rank, avail, mae };
-    }).sort((a, b) => b.rank - a.rank || b.lock - a.lock || (a.mae ?? 99) - (b.mae ?? 99));
+      return { m, lock, noOlder, gap, rank, avail, mae, avgS };
+    }).sort((a, b) => b.rank - a.rank || b.lock - a.lock || (b.avgS ?? -1) - (a.avgS ?? -1) || (a.mae ?? 99) - (b.mae ?? 99));
 
     const lockTxt = s => s.avail === 0 ? 'אין נתונים לתאריך הזה' :
-      s.lock < 0 ? (s.gap ? 'אין לו תחזית מלאה מאותו יום' : 'טעה גם בתחזית של אותו יום') :
+      s.lock < 0 ? (s.gap ? (s.m.ext ? 'אין לו תחזית מלאה מאותו יום (נשמרות רק תחזיות מיום לפני ומעלה)' : 'אין לו תחזית מלאה מאותו יום') : 'טעה גם בתחזית של אותו יום') :
       s.noOlder ? `צדק בכל הריצות שיש לו (טווח המודל מגיע רק עד ${R.leadLabel(s.lock)})` :
       s.lock === 0 ? 'צדק רק בתחזית של אותו יום' :
       `צדק כבר ${R.leadLabel(s.lock)}${s.lock === MAX_LEAD ? ' (ואולי קודם)' : ''} ולא שינה דעה`;
@@ -225,18 +258,24 @@
     const rows = [];
     const LR = leadRows();
     const firstK = LR.some(r => r.k === 'd1') ? 'd1' : 'd0';
+    const showPct = mode === 'blocks' || mode === 'hourly';
     for (const r of LR) {
-      const ents = ms.map(m => r.get(m)), vals = ents.map(e => e.total);
-      const av = vals.filter(v => v != null);
+      const get = m => m.ext ? (r.k[0] === 'd' ? fc[m.id][+r.k.slice(1)] : EMPTY) : r.get(m);
+      const ents = cols.map(get), vals = ents.map(e => e.total);
+      const av = ms.map(m => r.get(m).total).filter(v => v != null);  // the vote: the models only
       const k = av.filter(v => v >= thr).length;
       rows.push(`<tr${r.sub ? ' class="subd"' : ''}><th>${R.esc(r.label)}</th>${vals.map((v, i) => {
-        const c = ok(v);
-        return `<td class="${R.iClass(v)}"${ents[i].run ? ` title="ריצת ${R.esc(ents[i].run)}"` : ''}><span class="mk ${c === true ? 'ok' : c === false ? 'bad' : ''}">${c === true ? '✓' : c === false ? '✗' : ''}</span>${R.fmtMM(v)}</td>`;
+        const j = judge(ents[i]), mk = j ? R.scoreMark(j.s) : null;
+        const tip = [ents[i].run ? 'ריצת ' + ents[i].run : '', j && showPct ? `ציון ${Math.round(j.s * 100)}% (${j.n} ${mode === 'hourly' ? 'שעות' : 'בלוקים'})` : ''].filter(Boolean).join(' · ');
+        return `<td class="${R.iClass(v)}${cols[i].ext ? ' imsx' : ''}"${tip ? ` title="${R.esc(tip)}"` : ''}><span class="mk ${mk || ''}">${mk ? R.MARK_SYM[mk] : ''}</span>${R.fmtMM(v)}${j && showPct ? `<small class="scp">${Math.round(j.s * 100)}%</small>` : ''}</td>`;
       }).join('')}<td class="cons">${av.length ? k + '/' + av.length : '–'}</td></tr>`);
     }
-    if (truth.total != null) rows.push(`<tr class="actual"><th>בפועל</th><td colspan="${ms.length}" class="${R.iClass(truth.total)}"><b>${R.fmtMM(truth.total)} מ״מ</b> · ${tw ? 'ירד גשם' : 'נשאר יבש'}</td><td></td></tr>`);
+    if (truth.total != null) rows.push(`<tr class="actual"><th>בפועל</th><td colspan="${cols.length}" class="${R.iClass(truth.total)}"><b>${R.fmtMM(truth.total)} מ״מ</b> · ${tw ? 'ירד גשם' : 'נשאר יבש'}</td><td></td></tr>`);
 
-    const series = ms.map(m => ({ name: m.code, color: m.color, values: Array.from({ length: MAX_LEAD + 1 }, (_, i) => fc[m.id][MAX_LEAD - i].total) }));
+    const scoreSel = `<label class="inline">איך לשפוט: <select id="bt-score">${Object.entries(R.SCORE_MODES).map(([k, v]) => `<option value="${k}"${k === R.scoreMode() ? ' selected' : ''}>${R.esc(v.he)}${k === 'blocks' ? ' (ברירת מחדל)' : ''}</option>`).join('')}</select></label>`;
+    const extNote = ext.length ? `<p class="muted small">${ext.map(c => `${R.esc(c.he)}: התחזית ל${R.esc(c.place.name)}${c.km >= 1.5 ? ` (${Math.round(c.km)} ק״מ)` : ''}`).join(' · ')}. נשמרות אצלנו רק תחזיות הגשם שלהם, ולא שעות לפני או טמפרטורה; הם לא נספרים בעמודת ״צופים גשם״.</p>` : '';
+
+    const series = cols.map(m => ({ name: m.code, color: m.color, values: Array.from({ length: MAX_LEAD + 1 }, (_, i) => fc[m.id][MAX_LEAD - i].total) }));
     const xl = Array.from({ length: MAX_LEAD + 1 }, (_, i) => R.leadShort(MAX_LEAD - i));
 
     out.innerHTML = `
@@ -259,14 +298,17 @@
         <ol class="rank">${summary.map(s => `
           <li><span class="sw" style="background:${s.m.color}"></span><b>${R.esc(s.m.he)}</b> <small>${R.esc(s.m.code)}</small>
           <span class="rk-t">${R.esc(lockTxt(s))}</span>
-          <span class="rk-e">${s.mae == null ? '' : 'סטייה ממוצעת ' + R.fmtMM(s.mae) + ' מ״מ'}</span></li>`).join('')}</ol>
+          <span class="rk-e">${[s.avgS == null ? '' : `ציון ממוצע ${Math.round(s.avgS * 100)}%`, s.mae == null ? '' : 'סטייה בסכום ' + R.fmtMM(s.mae) + ' מ״מ'].filter(Boolean).join(' · ')}</span></li>`).join('')}</ol>
+        <p class="muted small">״צדק״ = ציון של 75% ומעלה ${R.esc(R.SCORE_MODES[mode].he)}. הציון הממוצע הוא על כל הריצות שיש לו.</p>
       </section>`}
 
       <section class="card">
-        <h3 class="ch">התחזית לחלון, לפי כמה זמן מראש פורסמה</h3>
-        <p class="muted small">כל שורה היא הריצה שפורסמה כך וכך ימים לפני השעה המבוקשת${LR.some(r => r.sub) ? '. שורות ״שעות לפני״: הריצה האחרונה שהתחילה לפחות כך וכך שעות לפני תחילת החלון (בדרך כלל היא מתפרסמת 3–6 שעות אחרי שהתחילה)' : ''}.${tw == null ? '' : ' ✓ = צדק לגבי ״גשם / לא גשם״.'}</p>
+        <div class="row-between"><h3 class="ch">התחזית לחלון, לפי כמה זמן מראש פורסמה</h3>${tw == null ? '' : scoreSel}</div>
+        <p class="muted small">כל שורה היא הריצה שפורסמה כך וכך ימים לפני השעה המבוקשת${LR.some(r => r.sub) ? '. שורות ״שעות לפני״: הריצה האחרונה שהתחילה לפחות כך וכך שעות לפני תחילת החלון (בדרך כלל היא מתפרסמת 3–6 שעות אחרי שהתחילה)' : ''}. המספר הוא הסכום לחלון.</p>
+        ${tw == null ? '' : `<p class="muted small"><b>✓</b> צדק (75% ומעלה) · <b>≈</b> חלקית (50%–75%) · <b>✗</b> טעה. ${R.esc(R.SCORE_MODES[mode].note)}${fellBack ? ' (אין מדידה לפי שעה, כי הכמות הוזנה ידנית, ולכן נשפט לפי הסכום.)' : ''}</p>`}
+        ${extNote}
         <div class="scroll"><table class="htable bt">
-          <thead><tr><th>מתי פורסם</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}<th>צופים גשם</th></tr></thead>
+          <thead><tr><th>מתי פורסם</th>${cols.map(m => `<th${m.ext ? ' class="imsx"' : ''}>${R.modelHead(m)}</th>`).join('')}<th>צופים גשם</th></tr></thead>
           <tbody>${rows.join('')}</tbody></table></div>
       </section>
 
@@ -327,7 +369,7 @@
   function renderHourly(k) {
     const { from, to, ms, truth } = last;
     const lr = leadRows().find(r => r.k === k) || leadRows()[0];
-    const F = m => lr.get(m);
+    const F = m => m.ext ? (lr.k[0] === 'd' ? last.fc[m.id][+lr.k.slice(1)] : EMPTY) : lr.get(m);
     if (hView !== 'rain') {
       const key = hView === 'temp' ? 'tvals' : 'avals', act = truth[key] || [];
       const hasA = act.some(v => v != null);
@@ -342,13 +384,14 @@
       return;
     }
     const hasT = truth.vals.some(v => v != null);
+    const cs = last.cols;
     let body = '';
     for (let h = from; h < to; h++) {
       const i = h - from;
-      body += `<tr><th>${R.hh(h)}</th>${ms.map(m => { const v = F(m).vals[i]; return `<td class="${R.iClass(v)}">${R.iCell(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.iCell(truth.vals[i])}</td>` : ''}</tr>`;
+      body += `<tr><th>${R.hh(h)}</th>${cs.map(m => { const v = (F(m).vals || [])[i]; return `<td class="${R.iClass(v)}${m.ext ? ' imsx' : ''}">${R.iCell(v)}</td>`; }).join('')}${hasT ? `<td class="${R.iClass(truth.vals[i])} truthc">${R.iCell(truth.vals[i])}</td>` : ''}</tr>`;
     }
-    body += `<tr class="tot"><th>סה״כ</th>${ms.map(m => `<td>${R.fmtMM(F(m).total)}</td>`).join('')}${hasT ? `<td>${R.fmtMM(truth.total)}</td>` : ''}</tr>`;
-    R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${ms.map(m => `<th>${R.modelHead(m)}</th>`).join('')}${hasT ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>`;
+    body += `<tr class="tot"><th>סה״כ</th>${cs.map(m => `<td>${R.fmtMM(F(m).total)}</td>`).join('')}${hasT ? `<td>${R.fmtMM(truth.total)}</td>` : ''}</tr>`;
+    R.$('#bt-hourly').innerHTML = `<div class="scroll"><table class="htable"><thead><tr><th>שעה</th>${cs.map(m => `<th${m.ext ? ' class="imsx"' : ''}>${R.modelHead(m)}</th>`).join('')}${hasT ? '<th><span class="mh"><b>בפועל</b><small>אמת</small></span></th>' : ''}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
   B.rerender = () => { if (last) render(); };
 })(window.R);

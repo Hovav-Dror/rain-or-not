@@ -15,7 +15,9 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
 - Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
-- Day chips for the coming week with the chance of rain and the high and low
+- Day chips for the coming week with an icon, the chance of rain and the high and low
+- A weather icon per hour: rain from the chance and typical amount in that row, sky from cloud cover, moon at night, bolt for thunder
+- Google Weather column (chance and mm per hour) where the server collects it; IMS and Google come first under "למה?"
 - One square per model per hour is under "למה?"
 - Everything else (model cards, ensembles, IMS forecast, gauge, the full numbers table) folds under "למה?"
 - "שעות משלי": multiple activity windows (date + hours), shareable as ?w=
@@ -34,7 +36,9 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 **דיוק → יום מסוים (Hindcast)** — pick a past date & hours:
 - What each model predicted 0–7 days before (Open-Meteo Previous Runs API) vs. what actually fell
 - "Who was right, and from when": the earliest lead from which each model stayed correct
-- Matrix with ✓/✗ per lead, evolution chart, hourly detail per run
+- Matrix with ✓/≈/✗ per lead, evolution chart, hourly detail per run; IMS and Google columns first
+- Judging (setting `scoreMode`): 3-hour blocks by default (rain level per block: same = 1, one off = ½, else 0; blocks dry in both left out;
+  best of the forecast as is or shifted an hour either way; ✓ from 75%, ≈ from 50%), or every hour, or the colour of the window total, or the old threshold yes/no
 - Truth from ERA5 / ERA5-Land / IFS analysis, or enter a measured amount manually
 
 **דיוק → לאורך זמן (Statistics)** — over 30 days … 1 year, or the last rainy season, optionally for specific hours:
@@ -42,7 +46,8 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - Agreement histogram + calibration: when k of 5 models predict rain, how often did it rain
 - Accuracy vs lead time (contested accuracy, CSI, POD, FAR, MAE), full metrics table, pairwise agreement matrix
 - List of contested days → click to open that day in the hindcast tab
-- IMS forecast as a separate row (from `ims/fc/leads/`), scored on the same days; it does not change which days are contested, the vote or the ★
+- IMS and Google forecasts as separate rows, first (from `ims/fc/leads/` and `ims/google/leads/`), scored on the same days; they do not change which days are contested, the vote or the ★
+- "ציון" column: the mean score by the judging method chosen in the hindcast tab, over non-trivial days
 - Hindcast without any measurement yet (no gauge, ERA5 not out): no ✓/✗ and no ranking; the model median is only mentioned
 
 ## Run
@@ -63,6 +68,11 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   `public/fc/leads/<lid>.json` (each day's IMS forecast as it stood 1–7 days before), which the stats tab scores.
   `python3 ims-collect.py leads` rebuilds it by hand.
 
+- `google-collect.py` (hourly): Google Weather hourly forecast (48 h) for the places in `server/google-places.json`, into
+  `public/google/`. Key in `~/.google-weather-key` (chmod 600) or `$GOOGLE_WEATHER_KEY`, sent as a header. About 3,000
+  requests a month for two places. With `"archive": true` every run is kept and `public/google/leads/` is built for
+  scoring (off by default until the Maps Platform terms are checked for keeping forecasts).
+
 - `warn` (with every `obs` run): IMS warnings still in force, and each IMS town's warning region, into `public/warn.json`.
   The forecast tab shows the warnings for the region of the nearest IMS town (within 15 km) that overlap each window.
 
@@ -74,7 +84,8 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
 
 Crontab lines: `*/20 * * * * cd $HOME/weather-ims && python3 ims-collect.py obs >> obs.log 2>&1` and
 `17 */3 * * * cd $HOME/weather-ims && python3 ims-collect.py fc >> fc.log 2>&1` and
-`40 */3 * * * cd $HOME/weather-ims && python3 grid-collect.py >> grid.log 2>&1`.
+`40 */3 * * * cd $HOME/weather-ims && python3 grid-collect.py >> grid.log 2>&1` and
+`5 * * * * cd $HOME/weather-ims && python3 google-collect.py >> google.log 2>&1` (once the key is in place).
 Gauge history before the live feed comes from the IMS API (`api.ims.gov.il`, token in `~/.ims-token`, which
 `tools/deploy.sh` copies to the server). The API often answers with an error page and is retried, so a long range takes
 hours: run it on a local machine and send only the result to the server:

@@ -101,6 +101,88 @@ window.R = window.R || {};
       ? (s.n === s.of ? 'בכל השעות' : `${s.n}/${s.of} שעות`) + `<br>${R.fmtMM(s.avg)} לשעה`
       : (s.n === s.of ? 'בכל השעות' : `ב-${s.n} מתוך ${s.of} שעות`) + ` · ${R.fmtMM(s.avg)} מ״מ לשעה`;
   };
+  /* ---------- judging a forecast against what happened ----------
+   * A window total alone hides timing: rain forecast for the morning that came in the evening looks right.
+   * The default compares 3-hour blocks, each by its rain level (dry, drizzle, light, rain, heavy): the same
+   * level counts 1, one level off counts half, more is wrong. Three hours forgive a model that is an hour late. */
+  R.SCORE_MODES = {
+    blocks: { he: 'לפי בלוקים של 3 שעות', note: 'החלון מחולק לבלוקים של 3 שעות. בכל בלוק משווים את רמת הגשם (יבש, טפטוף, קל, גשם, חזק): אותה רמה = נקודה, רמה אחת הפרש = חצי, יותר = אפס. הציון הוא ממוצע הבלוקים שבהם ירד גשם או נחזה גשם (בלוק יבש בשניהם לא נספר), כך שגשם שנחזה לבוקר וירד בערב נחשב טעות. הקדמה או איחור של עד שעה לא נחשבים טעות.' },
+    hourly: { he: 'לפי כל שעה', note: 'משווים את רמת הגשם בכל שעה (יבש, טפטוף, קל, גשם, חזק): אותה רמה = נקודה, רמה אחת הפרש = חצי, יותר = אפס, בשעות שבהן ירד או נחזה גשם. הכי מחמיר: איחור של שעה כבר נחשב טעות.' },
+    total: { he: 'לפי הסכום לחלון (אותו צבע)', note: 'משווים רק את הסכום לכל החלון, לפי הצבע שלו: אותו צבע = צדק, צבע אחד הפרש = חצי, יותר = טעה. לא בודק מתי ירד.' },
+    thr: { he: 'גשם / יבש לפי הסף', note: 'השיטה הישנה: צדק אם הסכום לחלון בצד הנכון של הסף. לא בודק כמה ומתי ירד.' }
+  };
+  R.scoreMode = () => R.SCORE_MODES[R.settings.scoreMode] ? R.settings.scoreMode : 'blocks';
+  /** Rain level of n hours with `total` mm: 0 dry (< 0.1 mm), then by mm per hour as the colours. */
+  R.rainLevel = (total, n) => total == null ? null : total < 0.1 ? 0 : (r => r < 0.3 ? 1 : r < 1.5 ? 2 : r < 5 ? 3 : 4)(total / n);
+  /** Level of the colour a total is shown in (R.iClass). */
+  R.colorLevel = v => v == null ? null : v < 0.05 ? 0 : v < 0.3 ? 1 : v < 1.5 ? 2 : v < 5 ? 3 : 4;
+  const credit = (a, b) => a == null || b == null ? null : a === b ? 1 : Math.abs(a - b) === 1 ? 0.5 : 0;
+  /** Score of forecast f against actual a ({vals, total} each): {s: 0..1, n: units compared, ok: units right}, or null. */
+  R.scoreFc = (f, a, mode = R.scoreMode(), thr = R.settings.threshold) => {
+    if (!f || !a) return null;
+    if (mode === 'thr' || mode === 'total') {
+      if (f.total == null || a.total == null) return null;
+      const s = mode === 'thr' ? ((f.total >= thr) === (a.total >= thr) ? 1 : 0) : credit(R.colorLevel(f.total), R.colorLevel(a.total));
+      return { s, n: 1 };
+    }
+    const size = mode === 'hourly' ? 1 : 3, f0 = f.vals || [], av = a.vals || [];
+    // Units dry in both are left out, so a mostly dry window doesn't lift a forecast that missed the rain;
+    // a window dry in both scores 1.
+    const blocks = fv => {
+      let sum = 0, n = 0, dry = 0;
+      for (let i = 0; i < av.length; i += size) {
+        const len = Math.min(size, av.length - i);
+        const lf = R.rainLevel(R.sumVals(fv.slice(i, i + len), true).total, len), la = R.rainLevel(R.sumVals(av.slice(i, i + len), true).total, len);
+        if (lf === 0 && la === 0) { dry++; continue; }
+        const c = credit(lf, la);
+        if (c != null) { sum += c; n++; }
+      }
+      return n ? { s: sum / n, n } : dry ? { s: 1, n: dry } : null;
+    };
+    if (size === 1) return blocks(f0);
+    // Blocks forgive a model that is up to an hour early or late: the forecast shifted by an hour either way
+    // counts if it scores better (at the window's edge the hour shifted in is the forecast's own).
+    const shift = d => f0.map((v, i) => i - d >= 0 && i - d < f0.length ? f0[i - d] : v);
+    return [0, 1, -1].map(d => blocks(d ? shift(d) : f0)).reduce((b, x) => !b || (x && x.s > b.s) ? x : b, null);
+  };
+  /** ✓ from 75%, ≈ from 50%, ✗ below. */
+  R.scoreMark = s => s == null ? null : s >= 0.75 ? 'ok' : s >= 0.5 ? 'part' : 'bad';
+  R.MARK_SYM = { ok: '✓', part: '≈', bad: '✗' };
+
+  /* ---------- weather icon ----------
+   * One small picture per hour or day: the rain part comes from the chance and the typical amount (so it agrees
+   * with the numbers beside it), the sky from cloud cover, the moon at night, a bolt when thunder is forecast. */
+  R.wxKind = ({ p, mm, cloud, thunder }) => {
+    if (thunder && p != null && p >= 30) return 'thunder';
+    if (p != null && p >= 60) return mm >= 1.5 ? 'heavy' : mm >= 0.3 ? 'rain' : 'drizzle';
+    if (p != null && p >= 30) return 'showers';
+    return cloud == null ? (p == null ? null : 'clear') : cloud < 25 ? 'clear' : cloud < 70 ? 'partly' : 'cloudy';
+  };
+  R.WX_HE = { clear: 'בהיר', partly: 'מעונן חלקית', cloudy: 'מעונן', showers: 'ייתכן גשם', drizzle: 'טפטוף', rain: 'גשם', heavy: 'גשם חזק', thunder: 'סופת רעמים' };
+  R.wxIcon = (o, size = 24) => {
+    const k = R.wxKind(o); if (!k) return '';
+    const night = !!o.night;
+    const sun = night
+      ? '<path d="M15.5 3.5a6.5 6.5 0 1 0 5 10.6A7.5 7.5 0 0 1 15.5 3.5z" fill="#cbd5e1"/>'
+      : '<circle cx="12" cy="9" r="4.2" fill="#fbbf24"/><g stroke="#fbbf24" stroke-width="1.6" stroke-linecap="round"><path d="M12 1.6v2M12 14.4v2M4.6 9h-2M21.4 9h-2M6.8 3.8l1.4 1.4M15.8 12.8l1.4 1.4M6.8 14.2l1.4-1.4M15.8 5.2l1.4-1.4"/></g>';
+    const sunSmall = night
+      ? '<path d="M9 2.5a5 5 0 1 0 4 8.2A5.8 5.8 0 0 1 9 2.5z" fill="#cbd5e1"/>'
+      : '<circle cx="8.5" cy="7" r="3.6" fill="#fbbf24"/><g stroke="#fbbf24" stroke-width="1.4" stroke-linecap="round"><path d="M8.5 1v1.6M2.5 7h1.6M4.3 2.8l1.1 1.1M12.7 2.8l-1.1 1.1"/></g>';
+    const cloud = (fill, y = 0) => `<path transform="translate(0 ${y})" d="M7 19h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.2A3.4 3.4 0 0 0 7 19z" fill="${fill}"/>`;
+    const drops = n => [[9, 20.5], [13, 21.5], [17, 20.5]].slice(0, n).map(([x, y]) => `<path d="M${x} ${y}l-1 2.2" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round"/>`).join('');
+    const body = {
+      clear: sun,
+      partly: sunSmall + cloud('#cbd5e1', 1),
+      cloudy: cloud('#94a3b8', 1),
+      showers: sunSmall + cloud('#94a3b8', -2) + drops(1),
+      drizzle: cloud('#94a3b8', -2) + drops(1),
+      rain: cloud('#7c8ba1', -2) + drops(2),
+      heavy: cloud('#64748b', -2) + drops(3),
+      thunder: cloud('#64748b', -2) + '<path d="M12.5 17l-2.5 4h2.4l-1.4 3.4 4-4.8h-2.4l1.4-2.6z" fill="#fbbf24"/>'
+    }[k];
+    return `<svg class="wx" viewBox="0 0 24 25" width="${size}" height="${size}" role="img" aria-label="${R.WX_HE[k]}"><title>${R.WX_HE[k]}</title>${body}</svg>`;
+  };
+
   /** Open-Meteo model to fetch for a truth source (the IMS gauge source falls back to ERA5). */
   R.truthModel = id => id === 'ims_gauge' ? 'era5_seamless' : id;
   R.isWet = v => v != null && v >= R.settings.threshold;
@@ -225,9 +307,44 @@ window.R = window.R || {};
     }
   };
 
+  /* Google Weather (Maps Platform), collected on our server for a short list of places (server/google-collect.py),
+   * since the API key must not reach the browser. Same hour convention as IMS: the value at h is the hour h..h+1. */
+  const GOOGLE_KM = 5;
+  const hourLookup = j => {
+    const at = new Map(j.time.map((t, i) => [t, i]));
+    return arr => ({ get: (date, h) => { const i = at.get(R.hourKey(h >= 24 ? R.addDays(date, 1) : date, h % 24)); return i == null || !arr || arr[i] == null ? null : arr[i]; } });
+  };
+  R.google = {
+    /** The latest Google hourly forecast for the nearest collected place within GOOGLE_KM, or null. */
+    async forecast(loc) {
+      try {
+        const idx = await R.fetchJSON(IMS_BASE + 'google/index.json', { ttl: 20 * 60e3 });
+        const n = nearest(idx.places, loc);
+        if (!n || n.km > GOOGLE_KM) return null;
+        const j = await R.fetchJSON(IMS_BASE + 'google/' + n.s.id + '.json', { ttl: 20 * 60e3 });
+        const mk = hourLookup(j);
+        return { place: n.s, km: n.km, issued: j.issued, ser: { rain: mk(j.rain), chance: mk(j.chance), temp: mk(j.temp), feel: mk(j.feel), cond: mk(j.cond) } };
+      } catch (e) { return null; }
+    },
+    /** As R.ims.leads: Google's forecast for each past day as it stood 0..7 days before (lead 0: the last run
+     *  before the day started is lead 1, so 0 is the last run before each hour), or null. */
+    async leads(loc) {
+      try {
+        const idx = await R.fetchJSON(IMS_BASE + 'google/index.json', { ttl: 20 * 60e3 });
+        const n = nearest(idx.places, loc);
+        if (!n || n.km > GOOGLE_KM) return null;
+        const j = await R.fetchJSON(IMS_BASE + 'google/leads/' + n.s.id + '.json', { ttl: 30 * 60e3 });
+        return { place: n.s, km: n.km, from: j.from, rain: (L, date, h) => { const d = j.leads[L] && j.leads[L][date]; return d && h < 24 ? d[h] : null; } };
+      } catch (e) { return null; }
+    }
+  };
+  /** Extra columns next to the models (IMS, Google): shown first, never counted in the models' vote. */
+  R.IMS_COL = { id: 'ims', he: 'השמ״מ', code: 'IMS', color: '#e2e8f0', ext: true };
+  R.GOOGLE_COL = { id: 'google', he: 'גוגל', code: 'Google', color: '#a3e635', ext: true };
+
   R.api = {
     forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation,temperature_2m,apparent_temperature', models: model, forecast_days: 16 }),
-    context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m', forecast_days: 16 }),
+    context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m,cloud_cover,weather_code,is_day', forecast_days: 16 }),
     ensemble: (loc, model) => 'https://ensemble-api.open-meteo.com/v1/ensemble?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
     previous: (loc, model, start, end, maxLead, vars = ['precipitation']) => 'https://previous-runs-api.open-meteo.com/v1/forecast?' + q({
       ...ll(loc), models: model, start_date: start, end_date: end,

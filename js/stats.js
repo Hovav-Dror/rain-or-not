@@ -16,7 +16,8 @@
     csi: { he: 'CSI – ציון פגיעה', fmt: v => v.toFixed(2), max: 1, better: 'high' },
     pod: { he: 'זיהוי ימי גשם (POD)', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' },
     far: { he: 'אזעקות שווא (FAR)', fmt: v => Math.round(v * 100) + '%', max: 1, better: 'low' },
-    mae: { he: 'סטייה ממוצעת בימי גשם (מ״מ)', fmt: v => v.toFixed(1), better: 'low' }
+    mae: { he: 'סטייה ממוצעת בימי גשם (מ״מ)', fmt: v => v.toFixed(1), better: 'low' },
+    sc: { get he() { return 'ציון ממוצע · ' + R.SCORE_MODES[R.scoreMode()].he; }, fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' }
   };
 
   S.init = function () {
@@ -84,14 +85,15 @@
     const track = (i, p) => { p.then(() => { parts[i].done = true; draw(); }, () => { parts[i].done = true; draw(); }); return p; };
     draw();
     try {
-      const [prev, truthJ, gauge, imsL] = await Promise.all([
+      const [prev, truthJ, gauge, imsL, gL] = await Promise.all([
         R.allSettled(ms.map((m, i) => [m.id, track(i, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 }))])),
         track(ms.length, R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 })),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null,
-        R.ims.leads(loc)
+        R.ims.leads(loc),
+        R.google.leads(loc)
       ]);
       if (me !== runId) return;
-      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL };
+      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -103,41 +105,45 @@
     }
   }
 
-  function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0 }; }
+  function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0, scSum: 0, scN: 0 }; }
 
-  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL }) {
-    const thr = R.settings.threshold;
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL }) {
+    const thr = R.settings.threshold, mode = R.scoreMode();
     const days = R.dateRange(start, end).filter(d => !winterOnly || isWinter(d));
     const tSer = R.series(truthJ, 'precipitation', R.truthModel(truthId));
     // A day uses the IMS gauge when it has every hour of the window, otherwise ERA5 (never a mix within a day).
     let gaugeDays = 0;
+    const TV = [];  // the actual rain hour by hour, for the score
     const T = days.map(d => {
-      const g = gauge ? R.sumVals(R.windowVals(gauge.ser, d, from, to), true).total : null;
-      if (g != null) { gaugeDays++; return g; }
-      return R.sumVals(R.windowVals(tSer, d, from, to), true).total;
+      const gv = gauge ? R.windowVals(gauge.ser, d, from, to) : null, g = gv ? R.sumVals(gv, true).total : null;
+      if (g != null) { gaugeDays++; TV.push(gv); return g; }
+      const ev = R.windowVals(tSer, d, from, to);
+      TV.push(ev);
+      return R.sumVals(ev, true).total;
     });
     const gaugeNote = truthId !== 'ims_gauge' ? '' : gauge
       ? `״מה קרה בפועל״: ${gaugeDays} מתוך ${days.length} הימים לפי מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ, מקור: השירות המטאורולוגי), השאר לפי ERA5.`
       : '״מה קרה בפועל״: לפי ERA5, כי אין תחנה של השמ״מ עד 15 ק״מ או שאין עדיין נתונים.';
-    const F = {};
+    const F = {}, FV = {};
     ms.forEach(m => {
-      F[m.id] = [];
+      F[m.id] = []; FV[m.id] = [];
       const j = prev[m.id];
       for (let L = 0; L <= MAX_LEAD; L++) {
         const ser = j && !j._error ? R.series(j, L ? 'precipitation_previous_day' + L : 'precipitation', m.id) : null;
-        F[m.id][L] = days.map(d => R.sumVals(R.windowVals(ser, d, from, to), true).total);
+        FV[m.id][L] = days.map(d => R.windowVals(ser, d, from, to));
+        F[m.id][L] = FV[m.id][L].map(v => R.sumVals(v, true).total);
       }
     });
-    // IMS (archived on our server since Dec 2026): scored on the same days and truth, but it takes no part in what
-    // makes a day contested, in the vote or in the calibration, so the models' results stay the same with or without it.
-    const I = imsL ? Array.from({ length: MAX_LEAD + 1 }, (_, L) => days.map(d => {
-      if (!L || to > 24) return null;
-      return R.sumVals(R.windowVals({ get: (dd, h) => imsL.rain(L, dd, h) }, d, from, to), true).total;
-    })) : null;
+    // IMS and Google (archived on our server since Dec 2026): scored on the same days and truth, but they take no
+    // part in what makes a day contested, in the vote or in the calibration, so the models' results stay the same.
+    const EXT = [[R.IMS_COL, imsL, 1], [R.GOOGLE_COL, gL, 0]].filter(x => x[1]).map(([col, src, minL]) => {
+      const V = Array.from({ length: MAX_LEAD + 1 }, (_, L) => days.map(d => L < minL || to > 24 ? null : R.windowVals({ get: (dd, h) => src.rain(L, dd, h) }, d, from, to)));
+      return { col, src, V, T: V.map(a => a.map(v => v ? R.sumVals(v, true).total : null)) };
+    });
     const byLead = [];
     for (let L = 0; L <= MAX_LEAD; L++) {
       const st = {}; ms.forEach(m => { st[m.id] = blank(); });
-      st.ims = blank();
+      EXT.forEach(x => { st[x.col.id] = blank(); });
       st.majority = Object.assign(blank(), { vote: true });  // a yes/no vote with no amount, so no error in mm
       // Calibrate over the models that have data at this lead (some, e.g. ARPEGE, don't reach 4+ days).
       const calMs = ms.filter(m => F[m.id][L].some(v => v != null));
@@ -157,21 +163,22 @@
         const trivial = !tw && yes.length === 0;
         if (yes.length === 0) cls.allDry++; else if (!isSplit) cls.allWet++; else cls.split++;
         if (calMs.every(m => F[m.id][L][i] != null)) { const k = calMs.filter(m => F[m.id][L][i] >= thr).length; calib[k][1]++; if (tw) calib[k][0]++; }
-        const score = (s, v) => {
+        const score = (s, v, fv) => {
           const w = v >= thr; s.n++;
+          if (!trivial && fv) { const j = R.scoreFc({ vals: fv, total: v }, { vals: TV[i], total: t }, mode, thr); if (j) { s.scSum += j.s; s.scN++; } }
           if (w && tw) s.hit++; else if (!w && tw) s.miss++; else if (w && !tw) s.fa++; else s.cn++;
           if (isSplit) { s.contN++; if (w === tw) s.contOK++; }
           if (!trivial) { s.ntN++; if (w === tw) s.ntOK++; }
           if ((tw || w) && !s.vote) { s.aeSum += Math.abs(v - t); s.aeN++; }
         };
-        ms.forEach((m, k) => { if (vals[k] != null) score(st[m.id], vals[k]); });
+        ms.forEach((m, k) => { if (vals[k] != null) score(st[m.id], vals[k], FV[m.id][L][i]); });
         score(st.majority, yes.length * 2 > av.length ? thr : 0); // majority vote as a pseudo-model
-        if (I && I[L][i] != null) score(st.ims, I[L][i]);
+        EXT.forEach(x => { if (x.T[L][i] != null) score(st[x.col.id], x.T[L][i], x.V[L][i]); });
         if (!trivial) ms.forEach((a, ka) => ms.forEach((b, kb) => {
           if (vals[ka] == null || vals[kb] == null) return;
           const p = pairs[a.id + '|' + b.id]; p[1]++; if ((vals[ka] >= thr) === (vals[kb] >= thr)) p[0]++;
         }));
-        if (isSplit) contested.push({ d, t, vals });
+        if (isSplit) contested.push({ d, t, vals, ext: EXT.map(x => x.T[L][i]) });
       });
       Object.values(st).forEach(s => {
         s.cont = s.contN ? s.contOK / s.contN : null;
@@ -181,10 +188,12 @@
         s.far = s.hit + s.fa ? s.fa / (s.hit + s.fa) : null;
         s.mae = s.aeN ? s.aeSum / s.aeN : null;
         s.bias = s.hit + s.miss ? (s.hit + s.fa) / (s.hit + s.miss) : null;
+        s.sc = s.scN ? s.scSum / s.scN : null;
       });
       byLead.push({ st, calib, calMs, pairs, cls, contested });
     }
-    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote, ims: imsL ? { place: imsL.place, km: imsL.km, from: imsL.from } : null };
+    return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote, mode,
+      ext: EXT.map(x => ({ col: x.col, place: x.src.place, km: x.src.km, from: x.src.from, minL: x.col.id === 'ims' ? 1 : 0 })) };
   }
 
   function saveSkill() {
@@ -237,13 +246,14 @@
     return out;
   }
 
-  /** Where IMS stands in the ranking: it is new, so say how much of it there is. */
+  /** Where IMS and Google stand: they are new, so say how much of them there is. */
   function imsNote(B) {
-    if (!res.ims) return '';
-    const s = B.st.ims, where = `ל${R.esc(res.ims.place.name)}${res.ims.km >= 1.5 ? ` (${Math.round(res.ims.km)} ק״מ)` : ''}`;
-    const since = `התחזיות של השמ״מ נשמרות מאז ${R.ddmm(res.ims.from)}.${res.ims.from.slice(0, 4)}`;
-    if (!lead) return `<p class="muted small">${since}. אין להן גרסה ״ביום עצמו״, ולכן הן מופיעות רק מ״יום לפני״ והלאה.</p>`;
-    return `<p class="muted small">השמ״מ (התחזית ${where}): ${since}, ולכן ${s.contN ? `יש לו רק ${s.contN} ימי מחלוקת בתקופה` : 'עדיין אין לו ימי מחלוקת בתקופה'}${s.contN && s.contN < SMALL ? ', מעט מדי כדי לדרג' : ''}. הוא לא משפיע על הגדרת ימי המחלוקת, על הצבעת הרוב ועל הכוכב.</p>`;
+    return res.ext.map(x => {
+      const s = B.st[x.col.id], where = `ל${R.esc(x.place.name)}${x.km >= 1.5 ? ` (${Math.round(x.km)} ק״מ)` : ''}`;
+      const since = `התחזיות של ${x.col.he} ${where} נשמרות אצלנו מאז ${R.ddmm(x.from)}.${x.from.slice(0, 4)}`;
+      if (lead < x.minL) return `<p class="muted small">${since}. אין להן גרסה ״ביום עצמו״, ולכן הן מופיעות רק מ״יום לפני״ והלאה.</p>`;
+      return `<p class="muted small">${since}, ולכן ${s.contN ? `יש רק ${s.contN} ימי מחלוקת בתקופה` : 'עדיין אין ימי מחלוקת בתקופה'}${s.contN && s.contN < SMALL ? ', מעט מדי כדי לדרג' : ''}. ${x.col.he} מוצג ראשון, אבל לא משפיע על הגדרת ימי המחלוקת, על הצבעת הרוב ועל הכוכב.</p>`;
+    }).join('');
   }
 
   const bar = (v, max, color) => `<span class="bar"><i style="width:${v == null ? 0 : Math.max(1, 100 * v / max)}%;${color ? 'background:' + color : ''}"></i></span>`;
@@ -254,11 +264,11 @@
     const { ms, byLead, thr } = res;
     const B = byLead[lead];
     const c = B.cls;
-    const rows = ms.map(m => ({ name: m.he, code: m.code, color: m.color, s: B.st[m.id] }))
-      .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }])
-      .concat(res.ims && B.st.ims.n ? [{ name: 'השמ״מ', code: 'IMS', color: '#e2e8f0', s: B.st.ims, maj: true, ims: true }] : []);
-    // IMS goes last whatever its score: a handful of days at the top of the list would read as a winner
-    const board = rows.filter(r => r.s.contN && !r.ims).sort((a, b) => b.s.cont - a.s.cont).concat(rows.filter(r => r.ims && r.s.contN));
+    const extRows = res.ext.filter(x => B.st[x.col.id].n).map(x => ({ name: x.col.he, code: x.col.code, color: x.col.color, s: B.st[x.col.id], maj: true, ims: true }));
+    const rows = extRows.concat(ms.map(m => ({ name: m.he, code: m.code, color: m.color, s: B.st[m.id] })))
+      .concat([{ name: 'רוב המודלים', code: 'הצבעה', color: '#94a3b8', s: B.st.majority, maj: true }]);
+    // IMS and Google go first, apart from the ranking below them, so a handful of days can't read as a winner
+    const board = rows.filter(r => r.ims && r.s.contN).concat(rows.filter(r => r.s.contN && !r.ims).sort((a, b) => b.s.cont - a.s.cont));
     const M = B.calMs.length;
     const calOut = ms.filter(m => !B.calMs.includes(m));
     const calibMax = Math.max(1, ...B.calib.map(x => x[1]));
@@ -277,6 +287,7 @@
     const met = METRICS[metric];
     const series = ms.map(m => ({ name: m.code, color: m.color, values: Array.from({ length: MAX_LEAD }, (_, i) => byLead[MAX_LEAD - i].st[m.id][metric]) }));
     series.push({ name: 'רוב', color: '#94a3b8', dash: true, values: Array.from({ length: MAX_LEAD }, (_, i) => byLead[MAX_LEAD - i].st.majority[metric]) });
+    res.ext.forEach(x => series.unshift({ name: x.col.code, color: x.col.color, values: Array.from({ length: MAX_LEAD }, (_, i) => byLead[MAX_LEAD - i].st[x.col.id][metric]) }));
     const xl = Array.from({ length: MAX_LEAD }, (_, i) => R.leadShort(MAX_LEAD - i));
 
     const pairCell = (a, b) => {
@@ -338,10 +349,10 @@
       <section class="card">
         <h3 class="ch">כל המדדים · ${R.esc(R.leadLabel(lead))}</h3>
         <div class="scroll"><table class="mtable">
-          <thead><tr><th>מודל</th><th>צדק במחלוקת</th><th>דיוק*</th><th>CSI</th><th>זיהוי גשם</th><th>אזעקות שווא</th><th>הטיה</th><th>סטייה (מ״מ)</th></tr></thead>
+          <thead><tr><th>מודל</th><th>ציון**</th><th>צדק במחלוקת</th><th>דיוק*</th><th>CSI</th><th>זיהוי גשם</th><th>אזעקות שווא</th><th>הטיה</th><th>סטייה (מ״מ)</th></tr></thead>
           <tbody>${rows.map(r => { const s = r.s; const p = v => v == null ? '–' : Math.round(v * 100) + '%';
-            return `<tr${r.maj ? ' class="maj"' : ''}><th><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></th><td>${p(s.cont)}</td><td>${p(s.acc)}</td><td>${s.csi == null ? '–' : s.csi.toFixed(2)}</td><td>${p(s.pod)}</td><td>${p(s.far)}</td><td>${s.bias == null ? '–' : s.bias.toFixed(2)}</td><td>${s.mae == null ? '–' : s.mae.toFixed(1)}</td></tr>`; }).join('')}</tbody></table></div>
-        <p class="muted small">* דיוק מחושב רק על ימים לא טריוויאליים (שבהם ירד גשם או שלפחות מודל אחד צפה גשם). הטיה &gt; 1: המודל צופה גשם יותר מדי פעמים; &lt; 1: מפספס.</p>
+            return `<tr${r.maj ? ' class="maj"' : ''}><th><i class="sw" style="background:${r.color}"></i>${R.esc(r.name)} <small>${R.esc(r.code)}</small></th><td>${p(s.sc)}</td><td>${p(s.cont)}</td><td>${p(s.acc)}</td><td>${s.csi == null ? '–' : s.csi.toFixed(2)}</td><td>${p(s.pod)}</td><td>${p(s.far)}</td><td>${s.bias == null ? '–' : s.bias.toFixed(2)}</td><td>${s.mae == null ? '–' : s.mae.toFixed(1)}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="muted small">* דיוק מחושב רק על ימים לא טריוויאליים (שבהם ירד גשם או שלפחות מודל אחד צפה גשם). הטיה &gt; 1: המודל צופה גשם יותר מדי פעמים; &lt; 1: מפספס.<br>** ציון ממוצע על אותם ימים, ${R.esc(R.SCORE_MODES[res.mode].he)}: ${R.esc(R.SCORE_MODES[res.mode].note)} את השיטה בוחרים בלשונית ״בדיעבד״.</p>
       </section>
 
       <section class="card">
@@ -354,8 +365,8 @@
       <section class="card">
         <h3 class="ch">ימי המחלוקת (${B.contested.length})</h3>
         <p class="muted small">לחצו על יום כדי לראות איך התחזית התפתחה לקראתו.</p>
-        <div class="scroll"><table class="htable clist"><thead><tr><th>תאריך</th><th>בפועל</th>${ms.map(m => `<th>${R.esc(m.code)}</th>`).join('')}</tr></thead>
-        <tbody>${contList.map(x => { const tw = x.t >= thr; return `<tr data-day="${x.d}" tabindex="0"><th>${R.esc(R.dayLabel(x.d))}</th><td class="${R.iClass(x.t)} truthc">${R.fmtMM(x.t)}</td>${x.vals.map(v => `<td class="${v == null ? 'na' : (v >= thr) === tw ? 'good' : 'wrong'}">${R.fmtMM(v)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+        <div class="scroll"><table class="htable clist"><thead><tr><th>תאריך</th><th>בפועל</th>${res.ext.map(x => `<th class="imsx">${R.esc(x.col.code)}</th>`).join('')}${ms.map(m => `<th>${R.esc(m.code)}</th>`).join('')}</tr></thead>
+        <tbody>${contList.map(x => { const tw = x.t >= thr; return `<tr data-day="${x.d}" tabindex="0"><th>${R.esc(R.dayLabel(x.d))}</th><td class="${R.iClass(x.t)} truthc">${R.fmtMM(x.t)}</td>${x.ext.map(v => `<td class="imsx ${v == null ? 'na' : (v >= thr) === tw ? 'good' : 'wrong'}">${R.fmtMM(v)}</td>`).join('')}${x.vals.map(v => `<td class="${v == null ? 'na' : (v >= thr) === tw ? 'good' : 'wrong'}">${R.fmtMM(v)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
         ${B.contested.length > 15 ? '<p class="muted small">מוצגים 15 הימים האחרונים.</p>' : ''}
         <div class="legend"><span><i style="background:var(--good)"></i>צדק</span><span><i style="background:var(--bad)"></i>טעה</span></div>
       </section>`;

@@ -442,3 +442,17 @@ body.returning .hero{padding-block:18px 16px}
 .c-i0,.c-na{color:var(--mute)}.c-i1{color:var(--i1)}.c-i2{color:#60a5fa}.c-i3{color:var(--i3)}.c-i4{color:var(--i4)}
 .plegend{padding:4px 18px 10px;margin:0}
 .why>.htitle{display:flex;gap:8px;align-items:baseline;padding:10px 14px 4px}
+
+/* judging modes in the hindcast */
+.mk.part{background:#d97706;color:#fff}
+.htable .scp{display:block;font-size:10px;color:var(--mute);font-weight:400}
+/* weather icons */
+svg.wx{display:block;flex:none}
+.ptable td.wxc{padding:2px 2px 2px 0;width:26px}
+.chip.dchip svg.wx{margin:1px 0}
+.nowb svg.wx{width:40px;height:40px}
+/* IMS and Google first */
+.htable .imsx{border-inline-end:2px solid var(--line2)}
+.ptable .gcol{color:var(--mute);font-size:13px}
+.ptable .gcol small{font-size:11px}
+.hgrid .hr>i.gx{opacity:.85;outline:1px dashed var(--line2);outline-offset:-1px}
