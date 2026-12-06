@@ -4,6 +4,7 @@
   radar-collect.py          fetch the newest IMS rain-radar frames, estimate how the rain is moving from the last
                             25 minutes, and extrapolate the latest frame an hour ahead in 5-minute steps.
   radar-collect.py --local  the same, with DATA defaulting to ./radar-data (for trying it out on a laptop).
+  radar-collect.py report [days]   how well the extrapolation did, by lead, from the verification log (default 30 days).
 
 Source: the IMS radar page (ims.gov.il/he/radar_satellite) lists the frames of the last two hours, one every
 5 minutes, as transparent 940x940 PNGs over a fixed box (the bounds the IMS site itself uses for its Leaflet
@@ -26,6 +27,9 @@ Writes into DATA (default /srv/static/weather-data):
                            "motion": {"kmh", "dir"} the typical motion (dir: degrees the rain moves towards, 0 = north)}
                           d is run-length coded, row by row from the north-west corner: [level, count, level, count,
                           ...] with level 0 = dry and k = at least levels[k-1] mm/h.
+  public/radar/verify/<YYYY-MM>.jsonl   the verification log: one line per new frame with rain over Israel, scoring the
+                          forecasts made 10, 20, 30, 45 and 60 minutes earlier against it (see `verify`).
+  raw/radar-fc/<YYYYMMDDHHMM>.json.gz   those leads of each forecast, kept 2 hours, for the verification.
   raw/radar/<YYYYMMDDHHMM>.json.gz   decoded frames (rain rate per cell, mm/h x 100), kept 6 hours, so each run
                           downloads only the new frames.
 public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it into each release).
@@ -48,6 +52,17 @@ PAST = 12         # past frames kept in now.json besides the newest (an hour)
 PAIR = 15         # minutes between the two frames of a motion pair
 BLOCK, STRIDE, SEARCH = 10, 5, 7   # motion: block and stride in coarse cells (2 cells each), search +-SEARCH per PAIR
 KEEP_H = 6
+
+# Verification: each new frame is the truth for the forecasts issued VLEADS minutes before it. Scored over central
+# and southern Israel with its coast (where the site's users are and the radar sees well), at two rain rates, cell by
+# cell (hits / misses / false alarms) and as the fraction of wet cells in a square of WINS cells around each cell
+# (Fractions Skill Score: a shower forecast a few km off still counts). "Persistence", the frame at issue time taken
+# as the forecast, is scored the same way: the extrapolation is only worth something where it beats it.
+VLEADS = (10, 20, 30, 45, 60)      # minutes
+VTHR = (0.2, 1.0)                  # mm/h
+VWINS = (5, 11)                    # cells: about 12 and 26 km
+VBOX = {'n': 33.4, 's': 30.8, 'w': 34.0, 'e': 35.9}
+FC_KEEP_H = 2
 
 
 def get(url, tries=3):
@@ -328,7 +343,133 @@ def run():
                 'motion': mot})
     save(f'{DATA}/public/radar/now.json', out)
     print(f'radar {local_time(last)}: {len(frames)} frames, {len(past)} past, motion {mot}')
+    try:
+        save_fc(last, fc, mot)
+        verify(frames, last)
+    except Exception as e:   # the verification must never cost the site its radar
+        print('verify failed', repr(e), file=sys.stderr)
+
+
+# ---------- verification ----------
+
+def vbox_slice(ny, nx):
+    """(row0, row1, col0, col1) of VBOX in the grid (rows linear in Web Mercator)."""
+    m = lambda lat: math.log(math.tan(math.pi / 4 + lat * math.pi / 360))
+    row = lambda lat: (m(BOX['n']) - m(lat)) / (m(BOX['n']) - m(BOX['s'])) * ny
+    col = lambda lon: (lon - BOX['w']) / (BOX['e'] - BOX['w']) * nx
+    return int(row(VBOX['n'])), int(math.ceil(row(VBOX['s']))), int(col(VBOX['w'])), int(math.ceil(col(VBOX['e'])))
+
+
+def save_fc(t, fc, mot):
+    d = f'{DATA}/raw/radar-fc'
+    save(f'{d}/{t:%Y%m%d%H%M}.json.gz', {'motion': mot, 'leads': {
+        str(L): [[round(v * 100) for v in row] for row in fc[L // STEP - 1]] for L in VLEADS}}, gz=True)
+    cutoff = time.time() - FC_KEEP_H * 3600
+    for name in os.listdir(d):
+        if os.path.getmtime(f'{d}/{name}') < cutoff: os.remove(f'{d}/{name}')
+
+
+def fractions(b, w):
+    """Fraction of 1s in the w x w square around each cell (clipped at the edges), flat list, from a summed-area table."""
+    ny, nx, h = len(b), len(b[0]), w // 2
+    S = [[0] * (nx + 1) for _ in range(ny + 1)]
+    for y in range(ny):
+        acc, Sy, Sy1, by = 0, S[y], S[y + 1], b[y]
+        for x in range(nx):
+            acc += by[x]; Sy1[x + 1] = Sy[x + 1] + acc
+    out = []
+    for y in range(ny):
+        y0, y1 = max(0, y - h), min(ny, y + h + 1)
+        for x in range(nx):
+            x0, x1 = max(0, x - h), min(nx, x + h + 1)
+            out.append((S[y1][x1] - S[y0][x1] - S[y1][x0] + S[y0][x0]) / ((y1 - y0) * (x1 - x0)))
+    return out
+
+
+def scores(f, o, ofr):
+    """f, o: 0/1 grids; ofr: {w: fractions of o}. -> {"h", "m", "f", "fss<w>": [sum (Pf-Po)^2, sum Pf^2 + Po^2]}.
+    Sums, not ratios, so lines add up into a score over any period."""
+    h = m = fa = 0
+    for fr, orow in zip(f, o):
+        for a, b in zip(fr, orow):
+            if a and b: h += 1
+            elif b: m += 1
+            elif a: fa += 1
+    out = {'h': h, 'm': m, 'f': fa}
+    for w in VWINS:
+        ff, oo = fractions(f, w), ofr[w]
+        out[f'fss{w}'] = [round(sum((a - b) ** 2 for a, b in zip(ff, oo)), 2), round(sum(a * a + b * b for a, b in zip(ff, oo)), 2)]
+    return out
+
+
+def verify(frames, last):
+    """Score the forecasts issued VLEADS minutes before the newest frame against it, once per frame; append a line
+    to public/radar/verify/<month>.jsonl unless there was no rain over VBOX in any of them."""
+    mark = f'{DATA}/raw/radar-fc/.verified'
+    if os.path.exists(mark) and open(mark).read().strip() == local_time(last): return
+    ny, nx = len(frames[last]), len(frames[last][0])
+    r0, r1, c0, c1 = vbox_slice(ny, nx)
+    crop = lambda g: [row[c0:c1] for row in g[r0:r1]]
+    obs = crop(frames[last])
+    wet = lambda g, thr: [[1 if v >= thr else 0 for v in row] for row in g]
+    frac = lambda g: sum(map(sum, g)) / (len(g) * len(g[0]))
+    line = {'t': local_time(last), 'wet': round(frac(wet(obs, VTHR[0])), 4), 'leads': {}}
+    ofrs = {thr: (wet(obs, thr), {w: fractions(wet(obs, thr), w) for w in VWINS}) for thr in VTHR}
+    any_rain = line['wet'] > 0
+    for L in VLEADS:
+        t0 = last - dt.timedelta(minutes=L)
+        path = f'{DATA}/raw/radar-fc/{t0:%Y%m%d%H%M}.json.gz'
+        if t0 not in frames or not os.path.exists(path): continue
+        with gzip.open(path) as fh: j = json.load(fh)
+        fc = crop([[v / 100 for v in row] for row in j['leads'][str(L)]])
+        pers = crop(frames[t0])
+        e = {'wet0': round(frac(wet(pers, VTHR[0])), 4), 'kmh': (j.get('motion') or {}).get('kmh')}
+        for thr in VTHR:
+            ob, ofr = ofrs[thr]
+            e[str(thr)] = {'fc': scores(wet(fc, thr), ob, ofr), 'pers': scores(wet(pers, thr), ob, ofr)}
+        any_rain = any_rain or e['wet0'] > 0
+        line['leads'][str(L)] = e
+    if line['leads'] and any_rain:
+        d = f'{DATA}/public/radar/verify'
+        os.makedirs(d, exist_ok=True)
+        with open(f'{d}/{last:%Y-%m}.jsonl', 'a') as fh: fh.write(json.dumps(line, separators=(',', ':')) + '\n')
+        print(f'verified {local_time(last)}: leads {",".join(line["leads"])}, wet {line["wet"]:.1%}')
+    with open(mark, 'w') as fh: fh.write(local_time(last))
+
+
+def report(days=30):
+    """Print the extrapolation against persistence, by lead, over the last `days` days of the log; split into
+    scattered rain (under 5% of the area wet at issue time) and widespread rain."""
+    d = f'{DATA}/public/radar/verify'
+    since = local_time(dt.datetime.now() - dt.timedelta(days=days))
+    lines = []
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        with open(f'{d}/{name}') as fh: lines += [json.loads(x) for x in fh if x.strip()]
+    lines = [x for x in lines if x['t'] >= since]
+    if not lines: print(f'no verification lines in the last {days} days'); return
+    print(f'{len(lines)} frames with rain, {lines[0]["t"]} .. {lines[-1]["t"]}\n'
+          'CSI: cell by cell (hits / (hits + misses + false alarms)). FSS: wet fraction in a square of ~12 / ~26 km.\n'
+          'Each cell: extrapolation / persistence. A useful forecast has FSS above 0.5 + wet/2.')
+    groups = [('all', lambda e: True), ('scattered (<5% wet)', lambda e: e['wet0'] < 0.05), ('widespread', lambda e: e['wet0'] >= 0.05)]
+    for thr in VTHR:
+        for gname, ok in groups:
+            print(f'\n>= {thr} mm/h, {gname}')
+            print(f'{"lead":>5} {"n":>5}  {"CSI":>11}' + ''.join(f'  {"FSS~" + str(round(w * 2.4)) + "km":>11}' for w in VWINS))
+            for L in VLEADS:
+                es = [x['leads'][str(L)] for x in lines if str(L) in x['leads'] and ok(x['leads'][str(L)])]
+                if not es: continue
+                def csi(k):
+                    h, m, f = (sum(e[str(thr)][k][q] for e in es) for q in 'hmf')
+                    return f'{h / (h + m + f):.2f}' if h + m + f else '  - '
+                def fss(k, w):
+                    a, b = (sum(e[str(thr)][k][f'fss{w}'][i] for e in es) for i in (0, 1))
+                    return f'{1 - a / b:.2f}' if b else '  - '
+                print(f'{L:>4}m {len(es):>5}  {csi("fc"):>5}/{csi("pers"):<5}' + ''.join(f'  {fss("fc", w):>5}/{fss("pers", w):<5}' for w in VWINS))
 
 
 if __name__ == '__main__':
-    with locked(): run()
+    if 'report' in sys.argv:
+        a = sys.argv[sys.argv.index('report') + 1:]
+        report(int(a[0]) if a and a[0].isdigit() else 30)
+    else:
+        with locked(): run()

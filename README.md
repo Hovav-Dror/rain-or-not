@@ -87,6 +87,11 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   the map tab has a "מכ״ם" view (the last hour, then the extrapolation). Decoded frames stay in `raw/radar/` for 6 hours.
   The IMS terms require a visible credit and saying IMS isn't responsible for our processing; both views say so.
   Cron: `*/5 * * * * cd $HOME/weather-ims && python3 radar-collect.py >> radar.log 2>&1`
+  Verification: each run keeps the 10/20/30/45/60-minute leads of its forecast (`raw/radar-fc/`, 2 hours) and scores the
+  forecasts made that long before the newest frame against it, over central and southern Israel with the coast, beside
+  persistence (the old frame as the forecast). One line per frame with rain goes to `public/radar/verify/<month>.jsonl`
+  (hit/miss/false-alarm counts and Fractions Skill Score sums at ~12 and ~26 km, at 0.2 and 1 mm/h).
+  `python3 radar-collect.py report [days]` prints the scores by lead, split into scattered and widespread rain.
   The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.
   The map runs hour by hour from the past into the forecast, coloured by mm per hour like the forecast tab
   (a total in mm is a second mode).
