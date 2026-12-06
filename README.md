@@ -69,8 +69,8 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   `python3 ims-collect.py leads` rebuilds it by hand.
 
 - `google-collect.py` (hourly): Google Weather hourly forecast (48 h) for the places in `server/google-places.json`, into
-  `public/google/`. Key in `~/.google-weather-key` (chmod 600) or `$GOOGLE_WEATHER_KEY`, sent as a header. About 3,000
-  requests a month for two places. With `"archive": true` every run is kept and `public/google/leads/` is built for
+  `public/google/`. Key in `~/.google-weather-key` (chmod 600) or `$GOOGLE_WEATHER_KEY`, sent as a header. Two requests
+  per place per run: three places hourly are about 4,500 a month, every 3 hours about 1,500 (free tier: 10,000). With `"archive": true` every run is kept and `public/google/leads/` is built for
   scoring (off by default until the Maps Platform terms are checked for keeping forecasts).
 
 - `warn` (with every `obs` run): IMS warnings still in force, and each IMS town's warning region, into `public/warn.json`.

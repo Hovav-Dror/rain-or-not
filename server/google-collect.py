@@ -10,8 +10,9 @@ for a short list of places (google-places.json next to it) and publishes it as s
 Key: $GOOGLE_WEATHER_KEY, or the file ~/.google-weather-key (one line, chmod 600). It is sent in the
 X-Goog-Api-Key header, so it never shows up in a URL or a log line.
 
-Cost: one request per page of 24 hours, so hours=48 and two places run hourly are 2 x 2 x 24 x 31, about 3,000
-requests a month (the Weather API's free tier was 10,000 a month in Dec 2026). Check the price before adding places.
+Cost: one request per page of 24 hours, so hours=48 is 2 requests per place per run: three places run hourly are
+about 4,500 requests a month, every 3 hours about 1,500 (the Weather API's free tier was 10,000 a month in Dec 2026).
+Check the price before adding places.
 
 google-places.json:
   {"hours": 48, "archive": false, "places": [{"id": "ramat-aviv", "name": "רמת אביב", "lat": 32.113, "lon": 34.804}]}

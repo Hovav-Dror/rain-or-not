@@ -3,6 +3,7 @@
   "archive": false,
   "places": [
     {"id": "ramat-aviv", "name": "רמת אביב", "lat": 32.1133, "lon": 34.8044},
-    {"id": "ramat-hasharon", "name": "רמת השרון", "lat": 32.1461, "lon": 34.8394}
+    {"id": "rehovot", "name": "רחובות", "lat": 31.8947, "lon": 34.8113},
+    {"id": "beer-sheva", "name": "באר שבע", "lat": 31.2518, "lon": 34.7913}
   ]
 }
