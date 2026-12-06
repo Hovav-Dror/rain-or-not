@@ -86,7 +86,7 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   along it an hour ahead, into `public/radar/now.json`. The today card shows the next hour at the chosen place, and
   the map tab has a "מכ״ם" view (the last hour, then the extrapolation). Decoded frames stay in `raw/radar/` for 6 hours.
   The IMS terms require a visible credit and saying IMS isn't responsible for our processing; both views say so.
-  Cron: `*/5 * * * * cd ~/weather-ims && python3 radar-collect.py >> ~/weather-ims/radar.log 2>&1`
+  Cron: `*/5 * * * * cd $HOME/weather-ims && python3 radar-collect.py >> radar.log 2>&1`
   The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.
   The map runs hour by hour from the past into the forecast, coloured by mm per hour like the forecast tab
   (a total in mm is a second mode).
