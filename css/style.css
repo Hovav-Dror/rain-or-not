@@ -418,7 +418,11 @@ body.returning .hero{padding-block:18px 16px}
   .hgrid .hr{grid-template-columns:42px repeat(var(--n),minmax(0,1fr)) 76px 30px}
   .fc-top{margin-top:8px}
 }
-@media (max-width:700px){.fc-top #fc-updated{display:none}}
+/* phones: the update time stays, as two short lines under the refresh button */
+@media (max-width:700px){
+  .fc-top .upd{flex-direction:column-reverse;gap:2px;flex:none}
+  .fc-top #fc-updated{font-size:11px;line-height:1.15;text-align:center;max-width:46px}
+}
 
 /* Forecast redesign 2: day chips with chance and temperatures, "now" line, reality check, per-hour table */
 .chip.dchip{display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:12px;padding:5px 10px;min-width:58px;line-height:1.25}
@@ -467,3 +471,24 @@ svg.wx{display:block;flex:none}
 .rstrip.rax span:first-child{justify-self:start}.rstrip.rax span:last-child{justify-self:end}
 .rnotes{margin:2px 0 0;padding-inline-start:18px;display:flex;flex-direction:column;gap:2px}
 .rstrip i.r2{border-radius:2px;height:10px;align-self:center}
+
+/* warnings that are not about rain: one quiet line */
+.warn-lite{font-size:13px;color:var(--mute)}
+.warn-lite summary{cursor:pointer;list-style:none}
+.warn-lite summary::-webkit-details-marker{display:none}
+.warn-lite p{margin:4px 0 2px}
+.wdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-inline-end:6px;vertical-align:1px}
+.wdot.w-yellow{background:#eab308}.wdot.w-orange{background:#f97316}.wdot.w-red{background:#ef4444}
+.warns .warn.w-yellow{background:#713f1230;border-color:#eab30888}
+/* hour table on phones: fits without sideways scrolling */
+.ptable .p2{display:none}
+@media (max-width:520px){
+  .ptable{font-size:13px}
+  .ptable th,.ptable td{padding:5px 3px}
+  .ptable td.wxc{width:24px;padding:2px 0}
+  .ptable td.wxc svg.wx{width:22px;height:22px}
+  .pbar{width:26px;margin-inline-end:4px}
+  .ptable .p1{display:none}.ptable .p2{display:inline}
+  .ptable .gcol small,.ptable .tmp .sl{display:block;font-size:11px}
+  .ptable .tmp .sl .pp{display:none}
+}

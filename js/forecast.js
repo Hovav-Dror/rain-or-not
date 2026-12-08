@@ -327,9 +327,9 @@
       return `<tr><th>${R.hh(w.from + i)}</th><td class="wxc">${icon}</td>` +
         `<td>${x.p == null ? '–' : `<span class="pbar"><i style="width:${x.p}%"></i></span><b>${x.p}%</b>`}</td>` +
         (showG ? `<td class="gcol">${gc[i] == null ? '–' : `${Math.round(gc[i])}%${gr != null && gr >= 0.05 ? `<small class="c-${R.iClass(gr)}"> ${R.fmtMM(gr)}</small>` : ''}`}</td>` : '') +
-        `<td>${amt}</td><td><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"> (<span dir="ltr">${R.fmtT(medA[i])}</span>)</span></td></tr>`;
+        `<td>${amt}</td><td class="tmp"><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"><span class="pp"> (</span><span dir="ltr">${R.fmtT(medA[i])}</span><span class="pp">)</span></span></td></tr>`;
     }).join('');
-    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th></th><th>סיכוי שלא יהיה יבש</th>${showG ? '<th class="gcol">גוגל<br><small>סיכוי · מ״מ</small></th>' : ''}<th>אופייני / שיא<br><small>מ״מ בשעה</small></th><th>טמפ׳<br><small>(מורגש)</small></th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th></th><th><span class="p1">סיכוי שלא יהיה יבש</span><span class="p2">סיכוי<br>לגשם</span></th>${showG ? '<th class="gcol">גוגל<br><small>סיכוי · מ״מ</small></th>' : ''}<th><span class="p1">אופייני / שיא</span><span class="p2">מ״מ</span><br><small><span class="p1">מ״מ בשעה</span><span class="p2">אופייני/שיא</span></small></th><th>טמפ׳<br><small>(מורגש)</small></th></tr></thead><tbody>${rows}</tbody></table></div>` +
       `<p class="muted small plegend">${anyEns
         ? `לפי ${st.find(x => x.src === 'ens').n} ריצות אנסמבל. "אופייני" הוא החציון של הריצות שבהן יורד גשם באותה שעה, ו"שיא" הוא מה שריצה אחת מכל עשר כאלה צופה או יותר. האנסמבל האירופי והאמריקאי נותנים סכום ל-3 שעות, שמחולק שווה בין השעות.`
         : 'לפי המודלים (האנסמבלים לא זמינים): הסיכוי הוא כמה מהמודלים צופים גשם, "שיא" הוא המודל הגשום ביותר.'}` +
@@ -669,10 +669,18 @@
       const when = x => { const f = x.from.slice(0, 10), t = x.to.slice(0, 10);
         return `<span dir="ltr" class="nw">${R.ddmm(f)} ${x.from.slice(11, 13)}:00–${t === f ? '' : R.ddmm(t) + ' '}${x.to.slice(11, 13)}:00</span>`; };
       const COLOR_HE = { red: 'אדומה', orange: 'כתומה', yellow: 'צהובה' };
-      const warnBox = wl.length ? `<div class="warns">${wl.map(x => `<details class="warn w-${x.color}"><summary>` +
+      // Rain, floods, thunder, hail and snow get the full box. Everything else (wind, waves, heat, dust...) is one
+      // quiet line, unless it is red. Warnings written for aviation say nothing about a walk outside, so they go.
+      const RAINY = /גשם|גשמים|שיטפ|רעמ|ברד|שלג|סער/;
+      const wl2 = wl.filter(x => !/לתעופה|לטיסות|תעופתי/.test(x.he));
+      const big = wl2.filter(x => x.color === 'red' || RAINY.test(x.type + ' ' + x.he));
+      const small = wl2.filter(x => !big.includes(x));
+      const warnBox = wl2.length ? `<div class="warns">${big.map(x => `<details class="warn w-${x.color}"><summary>` +
           `<b>⚠ אזהרה ${COLOR_HE[x.color]}: ${R.esc(x.type)}</b>${(m => m ? ` · צפויים <b dir="ltr">${m[1]}–${m[2]}</b> מ״מ` : '')(x.he.match(/כמות הגשם הצפויה\s*(\d+)\s*עד\s*(\d+)/))} <span class="small">${when(x)}</span></summary>` +
           `<p class="small">${R.esc(x.he)}</p></details>`).join('')}` +
-        `<p class="muted small">מקור: השירות המטאורולוגי, לפי אזור האזהרה של היישוב הקרוב. לחיצה פותחת את הנוסח המלא.</p></div>` : '';
+        small.map(x => `<details class="warn-lite"><summary><span class="wdot w-${x.color}"></span>אזהרה ${COLOR_HE[x.color]} של השירות המטאורולוגי: ${R.esc(x.type)} <span class="small">${when(x)}</span></summary>` +
+          `<p class="small">${R.esc(x.he)}</p></details>`).join('') +
+        (big.length ? `<p class="muted small">מקור: השירות המטאורולוגי, לפי אזור האזהרה של היישוב הקרוב. לחיצה פותחת את הנוסח המלא.</p>` : '') + `</div>` : '';
       // What the nearest IMS gauge measured in the hours of the window that have passed, so a forecast that
       // underestimates the rain shows up at once. Only when at least one hour of the window has data.
       const G = data.gauge, gv = G ? R.windowVals(G.ser, w.date, w.from, w.to) : [];
