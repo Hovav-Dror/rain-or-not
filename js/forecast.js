@@ -670,10 +670,11 @@
         return `<span dir="ltr" class="nw">${R.ddmm(f)} ${x.from.slice(11, 13)}:00–${t === f ? '' : R.ddmm(t) + ' '}${x.to.slice(11, 13)}:00</span>`; };
       const COLOR_HE = { red: 'אדומה', orange: 'כתומה', yellow: 'צהובה' };
       // Rain, floods, thunder, hail and snow get the full box. Everything else (wind, waves, heat, dust...) is one
-      // quiet line, unless it is red. Warnings written for aviation say nothing about a walk outside, so they go.
-      const RAINY = /גשם|גשמים|שיטפ|רעמ|ברד|שלג|סער/;
+      // quiet line, unless it is red (sea warnings stay quiet even then: they are about the sea, not the place).
+      // Warnings written for aviation say nothing about a walk outside, so they go.
+      const RAINY = /גשם|גשמים|שיטפ|רעמ|ברד|שלג|סער/, SEA = /ים גבוה|גלים|רחצה|לספינות/;
       const wl2 = wl.filter(x => !/לתעופה|לטיסות|תעופתי/.test(x.he));
-      const big = wl2.filter(x => x.color === 'red' || RAINY.test(x.type + ' ' + x.he));
+      const big = wl2.filter(x => !SEA.test(x.type) && (x.color === 'red' || RAINY.test(x.type + ' ' + x.he)));
       const small = wl2.filter(x => !big.includes(x));
       const warnBox = wl2.length ? `<div class="warns">${big.map(x => `<details class="warn w-${x.color}"><summary>` +
           `<b>⚠ אזהרה ${COLOR_HE[x.color]}: ${R.esc(x.type)}</b>${(m => m ? ` · צפויים <b dir="ltr">${m[1]}–${m[2]}</b> מ״מ` : '')(x.he.match(/כמות הגשם הצפויה\s*(\d+)\s*עד\s*(\d+)/))} <span class="small">${when(x)}</span></summary>` +
