@@ -260,11 +260,11 @@ def interp_v(nodes, sp, y, x):
 
 
 def sample(grid, y, x):
+    """The nearest cell. Not bilinear: blending a wet cell with a dry one made a ring of light rain around every
+    shower, and the forecast had 10-13% more cells over 0.2 mm/h than the radar then saw (log of 6-10.12.2026)."""
     ny, nx = len(grid), len(grid[0])
-    if not (0 <= y <= ny - 1 and 0 <= x <= nx - 1): return 0.0
-    iy, ix = min(int(y), ny - 2), min(int(x), nx - 2); ty, tx = y - iy, x - ix
-    r0, r1 = grid[iy], grid[iy + 1]
-    return (1 - ty) * ((1 - tx) * r0[ix] + tx * r0[ix + 1]) + ty * ((1 - tx) * r1[ix] + tx * r1[ix + 1])
+    if not (-0.5 <= y < ny - 0.5 and -0.5 <= x < nx - 0.5): return 0.0
+    return grid[int(y + 0.5)][int(x + 0.5)]
 
 
 def extrapolate(grid, field):
