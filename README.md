@@ -19,8 +19,8 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
   forecast of half an hour ago said for now here, how the forecasts did over the country in the last hour, scattered
   showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses).
   After the hour, four 15-minute squares (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
-  while the hour-ahead forecasts did well in the last hour (FSS of the 60-minute forecast above 0.5 + wet/2, at least 6
-  checks) and the rain here is wide and steady; otherwise from the pooled ensemble members' chance for that clock hour.
+  while the two-hour forecasts did well in the last hour (FSS of the 120-minute forecast above 0.5 + wet/2, at least 6
+  checks; in the first days of the log it never did, and the 90/120-minute extrapolation lost to persistence) and the rain here is wide and steady; otherwise from the pooled ensemble members' chance for that clock hour.
   When the radar's second hour and the models differ by 40 points or more, the sentence says what the models expect.
   The map's radar view gets the second hour on the same condition, fades the rain the further ahead it is, draws a
   dashed circle of the forecast's position error around the chosen place, and an arrow of the rain's motion

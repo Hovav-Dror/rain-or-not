@@ -394,9 +394,11 @@ window.R = window.R || {};
       const hind = j.hind ? pt(j.hind) : null;
       return { time: j.time, step: j.step, j, past: j.past.map(pt), fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
     },
-    /** whether the second hour of the extrapolation is worth showing: the hour-ahead forecasts did well over the
-     *  country in the last hour (at least 6 checks, FSS above the usual bar) */
-    longOk: j => !!(j && j.fc2 && j.fc2.length && j.skill && j.skill.n >= 6 && j.skill['60'] != null && j.skill['60'] >= j.skill.useful),
+    /** whether the second hour of the extrapolation is worth showing: the two-hour forecasts did well over the
+     *  country in the last hour (at least 6 checks, FSS above the usual bar). The 60-minute score was a poor guide:
+     *  in the verification log of 6-10.12.2026 the 90- and 120-minute forecasts lost to persistence whether or not
+     *  it passed, and the 120-minute FSS never reached the bar, so this stays off until the radar earns it. */
+    longOk: j => !!(j && j.fc2 && j.fc2.length && j.skill && j.skill.n >= 6 && j.skill['120'] != null && j.skill['120'] >= j.skill.useful),
     /** local wall clock "YYYY-MM-DDTHH:MM" plus minutes -> {date, h, m} (DST shifts ignored) */
     plus(t, min) {
       const d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10), +t.slice(11, 13), +t.slice(14, 16)) + min * 6e4);

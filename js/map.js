@@ -339,7 +339,7 @@
   }
 
   /* ---------- the rain radar view ---------- */
-  // the second hour (every 15 minutes) only while the hour-ahead forecasts have been doing well (R.radar.longOk)
+  // the second hour (every 15 minutes) only while the two-hour forecasts have been doing well (R.radar.longOk)
   const rFrames = () => [...radar.past.map(f => ({ f, k: 'past', lead: 0 })), ...radar.fc.map((f, i) => ({ f, k: 'fc', lead: (i + 1) * radar.step })),
     ...(R.radar.longOk(radar) ? radar.fc2.map(f => ({ f, k: 'fc', lead: f.lead })) : [])];
   function refreshRadar() {
@@ -374,7 +374,7 @@
         אחרי זה: הערכה של האתר, שמזיזה את הגשם האחרון לפי תנועת העננים ברבע השעה האחרונה${radar.motion && radar.motion.kmh >= 5 ? ` (כ-${radar.motion.kmh} קמ״ש)` : ''}.
         היא לא רואה גשם שנוצר או נחלש בדרך, ולכן סבירה לחצי שעה וגסה יותר לשעה. ככל שמתרחקים, הגשם מוצג חיוור יותר,
         והעיגול המקווקו סביב המקום מראה כמה רחוק ההערכה עלולה לטעות במיקום. החץ מראה לאן נע הגשם.
-        ${R.radar.longOk(radar) ? 'השעה השנייה מוצגת כי בשעה האחרונה ההערכות לשעה קדימה פגעו טוב. ' : ''}השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
+        ${R.radar.longOk(radar) ? 'השעה השנייה מוצגת כי בשעה האחרונה ההערכות לשעתיים קדימה פגעו טוב. ' : ''}השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
     drawRadar();
   }
   function drawRadar() {
