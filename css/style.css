@@ -408,6 +408,9 @@ body.returning .hero{padding-block:18px 16px}
 .cp-strip{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;direction:ltr;padding:0 18px}
 .cp-strip i{height:16px;border-radius:2px}
 .cp-ticks{padding:3px 18px 0;color:var(--mute)}
+.daystrip{margin:-4px 0 12px}
+.cp-strip i.past{opacity:.45}
+.cp-strip i.now{outline:2px solid var(--ink);outline-offset:1px}
 .acc-seg{display:flex;width:max-content;max-width:100%;margin:14px auto 12px}
 .acc-seg button{white-space:normal}
 @media (max-width:700px){

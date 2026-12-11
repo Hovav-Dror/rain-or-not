@@ -753,6 +753,18 @@
         const bt = R.median(avail.map(r => base.t[r.m.id]).filter(x => x != null));
         if (bt != null && Math.abs(medTot - bt) >= 0.5) since = ` · <span class="mtrend ${medTot > bt ? 'up' : 'down'}">${medTot > bt ? '▲ יותר' : '▼ פחות'} גשם מלפני ${agoText(data.ts - base.at)} (${R.fmtMM(bt)} מ״מ)</span>`;
       }
+      // Today: the whole day in one strip. Hours that passed show what the nearest gauge measured (or, without one,
+      // the models' forecast, faded); the current hour is outlined.
+      let dayStrip = '';
+      if (w.today) {
+        const cells = Array.from({ length: 24 }, (_, h) => {
+          const past = h < w.from, gx = past && G ? G.ser.get(w.date, h) : null;
+          const x = gx != null ? gx : R.median(avail.map(r => r.ser ? r.ser.get(w.date, h) : null));
+          const what = gx != null ? 'נמדד' : past ? 'תחזית' : '';
+          return `<i class="${R.iClass(x)}${past && gx == null ? ' past' : ''}${h === w.from ? ' now' : ''}" title="${R.hh(h)} · ${what ? what + ' ' : ''}${R.fmtMM(x)} מ״מ"></i>`;
+        }).join('');
+        dayStrip = `<div class="daystrip"><div class="cp-strip">${cells}</div><div class="ticks cp-ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>`;
+      }
       const tLine = [tR ? `<b dir="ltr">${span(tR)}</b>` : '', ctxGust != null ? `משבים עד <b>${ctxGust}</b> קמ״ש` : ''].filter(Boolean).join('<span class="sep">·</span>');
       // Hour by hour, one square per model, then the median and the temperature.
       const gExt = [data.ims ? { c: R.IMS_COL, ser: data.ims.ser.rain } : null, data.google ? { c: R.GOOGLE_COL, ser: data.google.ser.rain } : null].filter(Boolean);
@@ -778,6 +790,7 @@
         </header>
         <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}${calib}${since}</span></div>
         ${tLine ? `<div class="tline">${tLine}</div>` : ''}
+        ${dayStrip}
         ${warnBox}
         ${mode === 'custom' ? bestSlot(w, wi, rows, wet, avail, thr) : ''}
         <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">סיכוי, כמות וטמפרטורה</span></summary>
