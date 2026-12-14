@@ -81,8 +81,11 @@ window.R = window.R || {};
   R.mean = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
   R.median = a => { const v = a.filter(x => x != null).sort((x, y) => x - y); if (!v.length) return null; const k = v.length >> 1; return v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2; };
   R.pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '–';
-  R.iClass = v => v == null ? 'na' : v < 0.05 ? 'i0' : v < 0.3 ? 'i1' : v < 1.5 ? 'i2' : v < 5 ? 'i3' : 'i4';
-  R.iLabel = v => v == null ? 'אין נתון' : v < 0.05 ? 'יבש' : v < 0.3 ? 'טפטוף' : v < 1.5 ? 'גשם קל' : v < 5 ? 'גשם' : 'גשם חזק';
+  // Lower bounds in mm/h, shared by the colour scale and the forecast legend.
+  R.rainSteps = [0, 0.05, 0.3, 1.5, 5];
+  R.colorLevel = v => v == null ? null : R.rainSteps.reduce((level, min, i) => v >= min ? i : level, 0);
+  R.iClass = v => v == null ? 'na' : 'i' + R.colorLevel(v);
+  R.iLabel = v => v == null ? 'אין נתון' : ['יבש', 'טפטוף', 'גשם קל', 'גשם', 'גשם חזק'][R.colorLevel(v)];
   /** Hourly table cell: the mm number with the intensity word under it, so the colour needs no legend. */
   R.iCell = v => `${R.fmtMM(v)}${v != null && v >= 0.05 ? `<small class="iw">${R.iLabel(v)}</small>` : ''}`;
   /** How the rain spreads over a window: n hours with rain (any amount shown as more than 0) out of `of` hours
@@ -114,8 +117,6 @@ window.R = window.R || {};
   R.scoreMode = () => R.SCORE_MODES[R.settings.scoreMode] ? R.settings.scoreMode : 'blocks';
   /** Rain level of n hours with `total` mm: 0 dry (< 0.1 mm), then by mm per hour as the colours. */
   R.rainLevel = (total, n) => total == null ? null : total < 0.1 ? 0 : (r => r < 0.3 ? 1 : r < 1.5 ? 2 : r < 5 ? 3 : 4)(total / n);
-  /** Level of the colour a total is shown in (R.iClass). */
-  R.colorLevel = v => v == null ? null : v < 0.05 ? 0 : v < 0.3 ? 1 : v < 1.5 ? 2 : v < 5 ? 3 : 4;
   const credit = (a, b) => a == null || b == null ? null : a === b ? 1 : Math.abs(a - b) === 1 ? 0.5 : 0;
   /** Score of forecast f against actual a ({vals, total} each): {s: 0..1, n: units compared, ok: units right}, or null. */
   R.scoreFc = (f, a, mode = R.scoreMode(), thr = R.settings.threshold) => {

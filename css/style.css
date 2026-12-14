@@ -112,7 +112,7 @@ select:focus,input:focus{outline:2px solid var(--acc);outline-offset:1px}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 
 /* forecast window card */
-.wcard{padding:0;overflow:hidden}
+.card.wcard{padding:0;overflow:hidden}
 .wc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:16px 18px 10px}
 .wc-head h3{font-size:22px;font-weight:500}
 .wc-head p{margin:2px 0 0;font-size:14px}
@@ -400,17 +400,45 @@ body.returning .hero{padding-block:18px 16px}
 .why .htitle{padding-top:12px;border-top:1px solid var(--line)}
 .wcard .wacts{border-top:1px solid var(--line)}
 .wcard .warns{padding-top:0}
-.wcard.compact{padding:12px 0 12px;cursor:pointer}
+.wcard.compact{padding:12px 0}
+.cp-open{cursor:pointer}
 .wcard.compact:hover{border-color:var(--line2)}
-.wcard.compact:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.cp-open:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .cp-head{display:flex;justify-content:space-between;padding:0 18px;font-size:13px}
 .cp-sum{font-size:17px;font-weight:500;padding:2px 18px 2px}
-.cp-strip{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;direction:ltr;padding:0 18px}
-.cp-strip i{height:16px;border-radius:2px}
-.cp-ticks{padding:3px 18px 0;color:var(--mute)}
-.daystrip{margin:-4px 0 12px}
-.cp-strip i.past{opacity:.45}
-.cp-strip i.now{outline:2px solid var(--ink);outline-offset:1px}
+/* Rain by hour and radar use the same five heights. The readout floats over the text above. */
+.daystrip{margin:-8px 18px 8px}
+.compact .daystrip{margin-block:-4px 0}
+.cp-ticks{color:var(--mute)}
+.rain-strip,.rax{display:grid;grid-template-columns:repeat(var(--n,24),minmax(0,1fr));gap:2px}
+.rain-strip{height:28px;align-items:end;position:relative;touch-action:pan-y pinch-zoom;cursor:crosshair;user-select:none}
+.rain-strip i{height:5px;border-radius:2px;opacity:var(--chance,1)}
+.rain-strip .i1{height:10px}
+.rain-strip .i2{height:15px}
+.rain-strip .i3{height:20px}
+.rain-strip .i4{height:25px}
+.rain-strip .na{border:1px dashed var(--line2)}
+.rain-strip .past{opacity:.55}
+.rain-strip .now,.rain-strip.inspecting .selected{outline:2px solid var(--ink);outline-offset:0}
+.rain-strip.inspecting .now:not(.selected){outline:none}
+.rain-strip.inspecting .selected{opacity:1}
+.rain-strip:focus{outline:none}
+.rain-strip:focus-visible:not(.inspecting){outline:1px solid var(--acc);outline-offset:3px}
+.rain-strip.inspecting::after{content:attr(aria-valuetext);position:absolute;z-index:2;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);
+  width:max-content;max-width:100%;box-sizing:border-box;padding:5px 9px;border-radius:7px;border:1px solid var(--line2);
+  background:var(--bg);box-shadow:0 3px 10px #0005;pointer-events:none;color:var(--ink);direction:rtl;text-align:center;font-size:13px;line-height:1.35}
+.rain-key{display:flex;align-items:center;justify-content:center;gap:4px 14px;flex-wrap:wrap;font-size:12px;line-height:1.3;color:var(--mute);margin-top:3px}
+.rain-key span{min-width:max-content;white-space:nowrap}
+.rain-key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-inline-end:4px}
+.rain-key bdi{font-size:11px}
+.radarb,.daystrip{container-type:inline-size}
+@container (max-width:470px){
+  .rain-key{justify-content:space-between;column-gap:3px;text-align:center}
+  .rain-key bdi{display:block}
+  .rain-key span:first-child{white-space:normal;min-width:0;max-width:30px}
+  .rain-key i{width:8px;height:8px;margin-inline-end:3px}
+}
+@media (max-width:700px){.daystrip{margin-inline:14px}}
 .acc-seg{display:flex;width:max-content;max-width:100%;margin:14px auto 12px}
 .acc-seg button{white-space:normal}
 @media (max-width:700px){
@@ -465,15 +493,16 @@ svg.wx{display:block;flex:none}
 .hgrid .hr>i.gx{opacity:.85;outline:1px dashed var(--line2);outline-offset:-1px}
 /* rain radar: the next hour, in the today card */
 .radarb{margin:8px 0 6px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;font-size:14px;display:flex;flex-direction:column;gap:4px}
-.rstrip{display:grid;grid-template-columns:repeat(var(--n),1fr);gap:2px}
-.rstrip i{height:14px;border-radius:3px}
-.rstrip i.rp{opacity:.55}
-.rstrip i.rn{outline:2px solid #fff;outline-offset:-1px}
-.rstrip.rax{font-size:11px;line-height:1}
-.rstrip.rax span{white-space:nowrap;justify-self:center}
-.rstrip.rax span:first-child{justify-self:start}.rstrip.rax span:last-child{justify-self:end}
+.rax{font-size:11px;line-height:1.15}
+.rax span{white-space:nowrap;justify-self:center}
+.rax span:first-child{justify-self:start}.rax span:last-child{justify-self:end}
+.radar-key{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 12px;margin-top:3px}
+.radar-key .rain-key{margin-top:0}
+.radar-hint{font-size:12px;line-height:1.3}
+@container (max-width:550px){.radar-key .rain-key{width:100%}}
+@container (min-width:551px){.radar-key .rain-key{column-gap:8px}}
+.radarb .small{line-height:1.4}
 .rnotes{margin:2px 0 0;padding-inline-start:18px;display:flex;flex-direction:column;gap:2px}
-.rstrip i.r2{border-radius:2px;height:10px;align-self:center}
 
 /* warnings that are not about rain: one quiet line */
 .warn-lite{font-size:13px;color:var(--mute)}

@@ -366,9 +366,80 @@
       `<span class="small">מורגש <span dir="ltr">${R.fmtT(f)}</span>${note ? ' · ' + note : ''}</span><span class="muted small">${src}</span></div></div>`;
   }
 
-  /** Today only: the next hour from the rain radar (server/radar-collect.py): when rain arrives or stops, how sure
-   *  that is, and a strip of 5-minute squares from half an hour ago to an hour ahead (fainter = less sure).
-   *  Hidden where there is no fresh radar. Under it, caveats that come from the data at hand (radarNotes). */
+  function rainKey() {
+    const names = ['יבש', 'טפטוף', 'קל', 'בינוני', 'חזק'];
+    const items = R.rainSteps.map((min, i, steps) => {
+      const max = steps[i + 1];
+      const range = !i ? `&lt;${max}` : max == null ? `${min}+` : `${min}–${max}`;
+      return `<span><i class="i${i}"></i>${names[i]} <bdi dir="ltr">${range}</bdi></span>`;
+    });
+    return `<div class="rain-key"><span>מ״מ לשעה</span>${items.join('')}</div>`;
+  }
+
+  // One keyboard stop per strip. A full-height hit area also lets a finger slide over short, dry bars.
+  function bindRainStrip(strip) {
+    const bars = [...strip.querySelectorAll('i')];
+    let index = Math.max(0, bars.findIndex(b => b.classList.contains('now')));
+    function select(i, show = true) {
+      index = Math.max(0, Math.min(i, bars.length - 1));
+      strip.setAttribute('aria-valuenow', index);
+      strip.setAttribute('aria-valuetext', bars[index].dataset.tip);
+      strip.classList.toggle('inspecting', show);
+      strip.querySelector('.selected')?.classList.remove('selected');
+      bars[index].classList.add('selected');
+    }
+    strip.setAttribute('aria-valuemax', bars.length - 1);
+    select(index, false);
+    const hide = () => strip.classList.remove('inspecting');
+    function point(e) {
+      // Include the empty column separating the two radar hours in the hit test.
+      const { left, width } = strip.getBoundingClientRect();
+      const col = (e.clientX - left) / width * strip.children.length;
+      const cell = strip.children[Math.max(0, Math.min(Math.floor(col), strip.children.length - 1))];
+      const bar = cell.matches('i') ? cell : (col % 1 < 0.5 ? cell.previousElementSibling : cell.nextElementSibling);
+      const i = bars.indexOf(bar);
+      if (i !== index || !strip.classList.contains('inspecting')) select(i);
+    }
+    strip.addEventListener('pointerdown', e => {
+      strip.focus({ preventScroll: true });
+      point(e);
+    });
+    strip.addEventListener('pointermove', point);
+    strip.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hide(); });
+    strip.addEventListener('pointercancel', hide);
+    strip.addEventListener('blur', hide);
+    strip.addEventListener('focus', () => select(index));
+    strip.addEventListener('keydown', e => {
+      if (e.key === 'Escape') return hide();
+      const keys = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowLeft: index - 1, ArrowDown: index - 1, Home: 0, End: bars.length - 1 };
+      if (keys[e.key] == null) return;
+      e.preventDefault();
+      select(keys[e.key]);
+    });
+  }
+
+  function rainBar(v, tip, cls = '', opacity = null) {
+    return `<i class="${R.iClass(v)} ${cls}" data-tip="${R.esc(tip)}"${opacity == null ? '' : ` style="--chance:${opacity.toFixed(2)}"`}></i>`;
+  }
+
+  function dayBars(w, md, stats, showKey, models = []) {
+    const cells = Array.from({ length: 24 }, (_, h) => {
+      const past = h < w.from, gx = past ? data.gauge?.ser.get(w.date, h) : null;
+      const v = past ? gx ?? R.median(models.map(r => r.ser?.get(w.date, h))) : md[h - w.from];
+      const chance = stats[h - w.from]?.p;
+      const source = gx != null ? 'נמדדו' : past ? 'תחזית קודמת' : 'תחזית';
+      const amount = v == null ? 'אין נתון' : `${source} ${+v.toFixed(2)} מ״מ`;
+      const tip = `${R.hh(h)} · ${amount}` + (chance == null ? '' : ` · ${chance}% סיכוי לגשם`);
+      return rainBar(v, tip, past && gx == null ? 'past' : w.today && h === w.from ? 'now' : '');
+    }).join('');
+    return `<div class="daystrip">
+      <div class="rain-strip" role="slider" tabindex="0" aria-label="גשם לפי שעה, ${R.esc(R.dayLabel(w.date))}" dir="ltr">${cells}</div>
+      <div class="ticks cp-ticks" aria-hidden="true"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div>
+      ${showKey ? rainKey() : ''}
+    </div>`;
+  }
+
+  /** Today only: the next hour from the rain radar (server/radar-collect.py), when fresh. */
   const RADAR_WET = 0.2;   // mm/h: the radar's lightest steps (0.1) are often a few drops, or noise
   const LIKELY = 0.5, MAYBE = 0.25, SURE_MIN = 30;   // chance bars; minutes ahead up to which a time is given flatly
   const DIRS = ['צפונה', 'לצפון-מזרח', 'מזרחה', 'לדרום-מזרח', 'דרומה', 'לדרום-מערב', 'מערבה', 'לצפון-מערב'];
@@ -398,20 +469,26 @@
     }
     const M = Rd.motion, mv = M && M.kmh >= 5 ? `העננים נעים ${DIRS[Math.round(M.dir / 45) % 8]} בכ-${M.kmh} קמ״ש` : '';
     const past = Rd.past.slice(-7, -1);
-    const sq = (v, cls, t, op) => `<i class="${R.iClass(v)} ${cls}"${op != null ? ` style="opacity:${op.toFixed(2)}"` : ''} title="${t} · ${v >= 0.05 ? R.iLabel(v) + ' · ' : ''}${R.fmtMM(v)} מ״מ לשעה"></i>`;
-    // a forecast square: the rain at the point when the chance is real, as faint as the chance is low
-    const fsq = (v, p, i) => {
-      const shown = p >= 0.15 ? Math.max(v, RADAR_WET) : 0;
-      return sq(shown, 'rf', `בעוד ${min(i)} דק׳, סיכוי לגשם כ-${pct(p)} (הערכה)`, shown ? 0.3 + 0.7 * Math.min(1, p) : null);
+    const clock = lead => {
+      const { h, m } = R.radar.plus(Rd.time, lead);
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     };
-    const cells = past.map((v, i) => sq(v, 'rp', `לפני ${(past.length - i) * st} דק׳`)).join('') + sq(now, 'rn', R.esc(Rd.time.slice(11)) + ', המכ״ם האחרון') +
-      Rd.fc.map((v, i) => fsq(v, P[i], i)).join('');
-    // the second hour, after a gap: the radar's own extrapolation when it has been doing well, else the models
+    const observed = (v, lead) => rainBar(v, `${clock(lead)} · מכ״ם · ${R.fmtMM(v)} מ״מ לשעה`, lead ? '' : 'now');
+    const forecast = (v, p, lead, source) => {
+      // Preserve the radar's low-probability cutoff and its drizzle signal for nearby rain.
+      // The readout distinguishes a wet scenario from the rate at the selected point.
+      const shown = v == null ? null : p < 0.15 ? 0 : Math.max(v, RADAR_WET);
+      let rate = v == null ? 'אין נתון' : `${+v.toFixed(2)} מ״מ לשעה`;
+      if (v && (source || !shown)) rate = 'אם יירד, ' + rate;
+      if (v === 0 && shown) rate = '0 מ״מ בנקודה, גשם בסביבה';
+      const tip = `${clock(lead)} · ${rate} · כ-${pct(p)} סיכוי לגשם${source ? ' · ' + source : ''}`;
+      return rainBar(shown, tip, '', shown ? 0.3 + 0.7 * Math.min(1, p) : null);
+    };
+    const cells = past.map((v, i) => observed(v, (i - past.length) * st)).join('') + observed(now, 0) +
+      Rd.fc.map((v, i) => forecast(v, P[i], min(i))).join('');
     const H2 = secondHour(Rd), h1 = past.length + 1 + Rd.fc.length, n = h1 + (H2 ? 1 + H2.cells.length : 0);
-    const cells2 = H2 ? '<span></span>' + H2.cells.map(c => {
-      const shown = c.p >= 0.15 ? Math.max(c.v, RADAR_WET) : 0;
-      return sq(shown, 'rf r2', `בעוד ${c.lead} דק׳, סיכוי לגשם כ-${pct(c.p)} (${H2.radar ? 'הערכה גסה' : 'לפי המודלים'})`, shown ? 0.3 + 0.7 * Math.min(1, c.p) : null);
-    }).join('') : '';
+    const cells2 = H2 ? '<span></span>' + H2.cells.map(c =>
+      forecast(c.v, c.p, c.lead, H2.radar ? 'הערכה גסה' : 'מודלים')).join('') : '';
     const at = k => `style="grid-column:${k}"`;
     const notes = radarNotes(Rd, wet(now) || Math.max(...P) >= MAYBE);
     let say2 = '';
@@ -426,10 +503,11 @@
       }
     }
     return `<div class="radarb"><div><b>מכ״ם:</b> ${say}.${mv ? ` <span class="muted small">${mv}.</span>` : ''}${say2 ? ' ' + say2 : ''}</div>
-      <div class="rstrip" style="--n:${n}">${cells}${cells2}</div>
-      <div class="rstrip rax muted" style="--n:${n}" aria-hidden="true"><span ${at(1)}>-30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(h1)}>+60${H2 ? '' : ' דק׳'}</span>${H2 ? `<span ${at(n)}>+2 שע׳</span>` : ''}</div>
+      <div class="rain-strip" dir="ltr" role="slider" tabindex="0" aria-label="גשם לפי מכ״ם ותחזית לטווח קצר" style="--n:${n}">${cells}${cells2}</div>
+      <div class="rax muted" dir="ltr" style="--n:${n}" aria-hidden="true"><span ${at(1)}>−30</span><span ${at(past.length + 1)}>עכשיו</span><span ${at(past.length + 7)}>+30</span><span ${at(h1)}>+60${H2 ? '' : ' דק׳'}</span>${H2 ? `<span ${at(n)}>+2 שע׳</span>` : ''}</div>
+      <div class="radar-key">${rainKey()}<span class="radar-hint muted">דהוי = סיכוי נמוך יותר לגשם</span></div>
       ${notes.length ? `<ul class="rnotes small">${notes.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}
-      <span class="muted small">נתוני מכ״ם: השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. ההמשך הוא הערכה של האתר לפי תנועת העננים ברבע השעה האחרונה, והשירות המטאורולוגי אינו אחראי לה. משבצת חיוורת פחות בטוחה.</span></div>`;
+      <span class="muted small">מכ״ם השירות המטאורולוגי, ${R.esc(Rd.time.slice(11))}. התחזית באחריות האתר בלבד.</span></div>`;
   }
 
   /** The hour after the radar's first: [{lead, p, v}] every 15 minutes (75..120). From the radar's extrapolation
@@ -603,14 +681,16 @@
       const sent = summary(md, wet, avail.length, w);
       const dots = `<span class="dots" aria-hidden="true">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</span>`;
       const medTot = avail.length ? R.median(avail.map(r => r.total)) : null;
+      const stats = hourStats(w, rows);
       if (compact) {
         return `
-      <article class="card wcard compact" data-k="${cardKey(w)}" data-next="${dayIdx + 1}" role="button" tabindex="0" aria-label="הצגת ${R.esc(R.dayLabel(w.date))} במלואו">
-        <div class="cp-head"><span class="muted">${label}</span><span class="muted" aria-hidden="true">‹</span></div>
-        <div class="cp-sum">${sent}</div>
-        <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}</span></div>
-        <div class="cp-strip">${md.map((x, i) => `<i class="${R.iClass(x)}" title="${R.hh(w.from + i)} · ${R.fmtMM(x)} מ״מ"></i>`).join('')}</div>
-        <div class="ticks cp-ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div>
+      <article class="card wcard compact" data-k="${cardKey(w)}">
+        <div class="cp-open" data-next="${dayIdx + 1}" role="button" tabindex="0" aria-label="הצגת ${R.esc(R.dayLabel(w.date))} במלואו">
+          <div class="cp-head"><span class="muted">${label}</span><span class="muted" aria-hidden="true">‹</span></div>
+          <div class="cp-sum">${sent}</div>
+          <div class="agree">${dots}<span><b>${wet}</b> מתוך ${avail.length} מודלים צופים גשם${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}</span></div>
+        </div>
+        ${dayBars(w, md, stats, dayIdx !== 0)}
       </article>`;
       }
       // History from the statistics tab (if computed for this place), for the same lead as this window:
@@ -753,18 +833,7 @@
         const bt = R.median(avail.map(r => base.t[r.m.id]).filter(x => x != null));
         if (bt != null && Math.abs(medTot - bt) >= 0.5) since = ` · <span class="mtrend ${medTot > bt ? 'up' : 'down'}">${medTot > bt ? '▲ יותר' : '▼ פחות'} גשם מלפני ${agoText(data.ts - base.at)} (${R.fmtMM(bt)} מ״מ)</span>`;
       }
-      // Today: the whole day in one strip. Hours that passed show what the nearest gauge measured (or, without one,
-      // the models' forecast, faded); the current hour is outlined.
-      let dayStrip = '';
-      if (w.today) {
-        const cells = Array.from({ length: 24 }, (_, h) => {
-          const past = h < w.from, gx = past && G ? G.ser.get(w.date, h) : null;
-          const x = gx != null ? gx : R.median(avail.map(r => r.ser ? r.ser.get(w.date, h) : null));
-          const what = gx != null ? 'נמדד' : past ? 'תחזית' : '';
-          return `<i class="${R.iClass(x)}${past && gx == null ? ' past' : ''}${h === w.from ? ' now' : ''}" title="${R.hh(h)} · ${what ? what + ' ' : ''}${R.fmtMM(x)} מ״מ"></i>`;
-        }).join('');
-        dayStrip = `<div class="daystrip"><div class="cp-strip">${cells}</div><div class="ticks cp-ticks"><b>00</b><b>06</b><b>12</b><b>18</b><b>24</b></div></div>`;
-      }
+      const dayStrip = w.today ? dayBars(w, md, stats, !data.radar, avail) : '';
       const tLine = [tR ? `<b dir="ltr">${span(tR)}</b>` : '', ctxGust != null ? `משבים עד <b>${ctxGust}</b> קמ״ש` : ''].filter(Boolean).join('<span class="sep">·</span>');
       // Hour by hour, one square per model, then the median and the temperature.
       const gExt = [data.ims ? { c: R.IMS_COL, ser: data.ims.ser.rain } : null, data.google ? { c: R.GOOGLE_COL, ser: data.google.ser.rain } : null].filter(Boolean);
@@ -794,7 +863,7 @@
         ${warnBox}
         ${mode === 'custom' ? bestSlot(w, wi, rows, wet, avail, thr) : ''}
         <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">סיכוי, כמות וטמפרטורה</span></summary>
-          ${hourTable(w, hourStats(w, rows), medT, medA)}
+          ${hourTable(w, stats, medT, medA)}
         </details>
         <details class="why"${why.has(cardKey(w)) ? ' open' : ''}><summary>למה? השמ״מ, ${data.google ? 'גוגל, ' : ''}כל מודל, אנסמבל ומד הגשם</summary>
           ${imsLine}${googleLine}
@@ -814,6 +883,7 @@
         ${acts ? `<div class="ctx wacts">${acts}</div>` : ''}
       </article>`;
     }).join('');
+    out.querySelectorAll('.rain-strip').forEach(bindRainStrip);
     tcharts.forEach(c => R.lineChart(out.querySelector(`.tchart[data-wi="${c.wi}"]`), { x: c.x, series: c.series, yAuto: true, yFmt: v => Math.round(v) + '°' }));
   }
 })(window.R);

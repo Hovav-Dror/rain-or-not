@@ -13,17 +13,19 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
 - Today opens with "now" from the nearest gauge (temperature, raining or dry, when it last rained), and a warning
   when most models had rain in the last two hours and the gauge stayed dry, or the reverse
 - Today also has the next hour from the IMS rain radar (where it is collected): when rain arrives or stops, which way
-  the clouds move, and 5-minute squares from half an hour ago to an hour ahead (`server/radar-collect.py`). Each step ahead
+  the clouds move, and 5-minute bars from half an hour ago to an hour ahead (`server/radar-collect.py`). Each step ahead
   has a chance of rain: the share of wet cells within a radius that grows with the lead (2.5 km + 0.15 km a minute), the
-  squares fade as it drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
+  bars fade as it drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
   forecast of half an hour ago said for now here, how the forecasts did over the country in the last hour, scattered
   showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses).
-  After the hour, four 15-minute squares (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
+  After the hour, four 15-minute bars (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
   while the two-hour forecasts did well in the last hour (FSS of the 120-minute forecast above 0.5 + wet/2, at least 6
   checks; in the first days of the log it never did, and the 90/120-minute extrapolation lost to persistence) and the rain here is wide and steady; otherwise from the pooled ensemble members' chance for that clock hour.
   When the radar's second hour and the models differ by 40 points or more, the sentence says what the models expect.
   The map's radar view gets the second hour on the same condition, fades the rain the further ahead it is, draws a
   dashed circle of the forecast's position error around the chosen place, and an arrow of the rain's motion
+- The radar and hourly rain bars share one mm/h legend. Colour and height show intensity. Tap, drag, hover or use the
+  arrow keys to see the time, rate or hourly total, and forecast chance. Past hours use gauge readings where available.
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
 - Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
@@ -141,3 +143,4 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 ## Tests
 `node test/run.js <outdir>` drives the app in headless Chromium against mocked Open-Meteo responses (`test/mock.js`) and saves screenshots.
 `node test/hours.test.js` checks the hour conventions without a browser: rain is the total of the hour ending at its time stamp (Open-Meteo, IMS gauges), temperature is read at its time stamp.
+`node test/rain-bars.test.js` checks the legend, rain levels, tap, hover and keyboard interaction, and fallback without radar using Playwright. Set `CHANNEL=chrome` to use installed Chrome.
