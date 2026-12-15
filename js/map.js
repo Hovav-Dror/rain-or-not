@@ -22,11 +22,12 @@
   let data = null, gauges = null, loading = null, period = 1, start = null, timer = null;
   // The rain radar view (server/radar-collect.py): its own 5-minute timeline, the last hour and an hour ahead.
   let radar = null, rIdx = 0, rTimer = null;
-  // One map or all of them. Phones default to one map (the median of the models), wider screens to all.
+  let street = null, local = true, camera = null;
+  // One map or all of them. Prefer radar when available, then remember the chosen view.
   const VIEW_KEY = 'rn:mapView', MODE_KEY = 'rn:mapMode';
   const stored = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } };
-  let view = stored(VIEW_KEY) || (window.innerWidth < 700 ? 'median' : 'all');
+  let view = stored(VIEW_KEY) || 'radar';
   let mode = stored(MODE_KEY) === 'total' ? 'total' : 'rate';   // rate: mm per hour (the rainiest hour); total: mm in the period
   let rateCols = RATE.map(() => '#888'), fieldCols = rateCols;
 
@@ -58,6 +59,12 @@
         v = e.target.closest('[data-view]') || (small && { dataset: { view: small.querySelector('canvas').dataset.k } });
       if (v) { view = v.dataset.view; store(VIEW_KEY, view); if (view === 'radar') rIdx = radar.past.length - 1; render(); }
       const rs = e.target.closest('[data-rstep]'), rg = e.target.closest('[data-rgo]');
+      if (rg && rg.dataset.rgo === 'country') { local = false; render(); }
+      if (rg && rg.dataset.rgo === 'local') {
+        local = true; camera = null;
+        if (street) street.map.setView(locationPoint(), localZoom(), { animate: false });
+        else render();
+      }
       if (rs) { stopR(); rIdx = Math.max(0, Math.min(rFrames().length - 1, rIdx + +rs.dataset.rstep)); drawRadar(); }
       if (rg && rg.dataset.rgo === 'now') { stopR(); rIdx = radar.past.length - 1; drawRadar(); }
       if (rg && rg.dataset.rgo === 'play') rTimer ? stopR() : playR();
@@ -73,7 +80,10 @@
     });
     window.addEventListener('resize', () => { if (R.currentTab === 'map' && data) draw(); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && R.currentTab === 'map') M.show(); });
-    R.onLoc(() => { if (R.currentTab === 'map' && data) draw(); });
+    R.onLoc(() => {
+      camera = null; local = true;
+      if (R.currentTab === 'map' && data) view === 'radar' ? render() : draw();
+    });
   };
 
   /* The grid is rebuilt every 3 hours and the gauges every 20 minutes, while an installed app can stay open for
@@ -170,6 +180,7 @@
 
   function render() {
     stop(); stopR();
+    if (street) { street.map.remove(); street = null; }
     if (view === 'radar') { renderRadar(); return; }
     const out = R.$('#map-out');
     out.innerHTML = `
@@ -350,7 +361,59 @@
       else if (!!r !== !!old) render();   // the radar chip comes or goes
     });
   }
+  const locationPoint = () => [R.state.loc.lat, R.state.loc.lon];
+  const localZoom = () => window.innerWidth < 600 ? 12 : 13;
+  function openStreetRadar() {
+    const { n, s, w, e } = radar.grid, bounds = [[s, w], [n, e]];
+    const point = locationPoint();
+    const map = L.map('street-radar', { maxZoom: 15, minZoom: 6, attributionControl: false })
+      .setView(camera ? camera.center : point, camera ? camera.zoom : localZoom());
+    map.on('moveend', () => { camera = { center: map.getCenter(), zoom: map.getZoom() }; });
+    L.control.attribution({ prefix: false }).addTo(map);
+    L.control.scale({ imperial: false }).addTo(map);
+    const warning = R.$('#street-warning');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      referrerPolicy: 'strict-origin-when-cross-origin'
+    }).on('tileerror', () => { warning.hidden = false; }).addTo(map);
+    // Shade areas beyond the radar grid so missing coverage cannot be mistaken for dry weather.
+    L.polygon([[[-85, -180], [85, -180], [85, 180], [-85, 180]],
+      [[s, w], [n, w], [n, e], [s, e]]], { stroke: false, fillColor: '#16233b', fillOpacity: .5, interactive: false }).addTo(map);
+    const ring = L.circle(point, { color: '#182338', weight: 2, dashArray: '5 5', fill: false, interactive: false });
+    L.circleMarker(point, { radius: 8, color: '#122139', weight: 3, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(map);
+    L.circleMarker(point, { radius: 4, stroke: false, fillColor: '#1565db', fillOpacity: 1, interactive: false }).addTo(map);
+    street = { map, bounds, ring, image: null };
+  }
+
+  function paintStreetRadar({ f, lead }) {
+    const { map, bounds, ring } = street;
+    if (street.frame === f) return;
+    street.frame = f;
+    // Both grids use Web Mercator. One pixel per radar cell keeps its actual footprint at every zoom.
+    const cv = document.createElement('canvas');
+    cv.width = radar.grid.nx; cv.height = radar.grid.ny;
+    const ctx = cv.getContext('2d'), cells = R.radar.cells(f);
+    const colors = radar.levels.map((_, i) => {
+      const rate = R.radar.rate(radar, i + 1);
+      return rateCols[RATE.filter(([min]) => rate >= min).length - 1];
+    });
+    cells.forEach((level, i) => {
+      if (!colors[level - 1]) return;
+      ctx.globalAlpha = colors[level - 1] === rateCols[0] ? .65 : 1;
+      ctx.fillStyle = colors[level - 1];
+      ctx.fillRect(i % cv.width, Math.floor(i / cv.width), 1, 1);
+    });
+    const url = cv.toDataURL();
+    if (street.image) street.image.setUrl(url);
+    else street.image = L.imageOverlay(url, bounds, { className: 'radar-cells' }).addTo(map);
+    street.image.setOpacity(Math.max(.32, .62 - lead / 300));
+    if (lead) ring.setRadius(R.radar.reach(lead) * 1000).addTo(map);
+    else ring.remove();
+  }
+
   function renderRadar() {
+    const covered = R.radar.cell(radar.grid, ...locationPoint()) >= 0;
+    const nearby = local && window.L && covered;
     const fr = rFrames(), ni = radar.past.length - 1, pct = ni / Math.max(1, fr.length - 1) * 100;
     R.$('#map-out').innerHTML = `
       <div class="map-ctl"><span class="muted small">שעה אחורה ו${R.radar.longOk(radar) ? 'שעתיים קדימה (השעה השנייה כל רבע שעה)' : 'שעה קדימה, כל 5 דקות'}</span>
@@ -367,14 +430,23 @@
           <span>המכ״ם</span><span>הערכה</span></div>
       </div>
       ${viewChips()}
-      <div class="mapone">${fig('radar', '<b>מכ״ם הגשם</b> <small>השירות המטאורולוגי</small>')}</div>
+      ${window.L && covered ? `
+        <div class="map-ctl">
+          <button class="chip${nearby ? ' on' : ''}" data-rgo="local">◎ מרכז על ${R.esc(R.state.loc.name)}</button>
+          <button class="chip${nearby ? '' : ' on'}" data-rgo="country">כל הארץ</button>
+          <span class="muted small">כל תא מכ״ם מכסה כ־2.5 × 2.5 ק״מ</span>
+        </div>` : covered ? '' : '<p class="small">המיקום שנבחר מחוץ לטווח המכ״ם. מוצגת מפת כל הארץ.</p>'}
+      ${nearby ? `<div id="street-radar" dir="ltr" role="region" aria-label="מפת גשם מקומית"></div>
+        <div id="street-warning" class="small" hidden>חלק ממפת הרחובות לא נטען. אפשר לעבור למפת כל הארץ.</div>` :
+        `<div class="mapone">${fig('radar', '<b>מכ״ם הגשם</b> <small>השירות המטאורולוגי</small>')}</div>`}
       <div class="legend map-legend"><span class="muted">מ״מ לשעה:</span>${RATE.map(([v, , t], i) =>
         `<span><i style="background:${rateCols[i]}"></i>${t} <small class="muted" dir="ltr">${RATE[i + 1] ? v + '–' + RATE[i + 1][0] : v + '+'}</small></span>`).join('')}</div>
       <p class="muted small">עד ${R.esc(radar.time.slice(11))}: מכ״ם הגשם של השירות המטאורולוגי, כל 5 דקות, ברשת של כ-2.5 ק״מ.
         אחרי זה: הערכה של האתר, שמזיזה את הגשם האחרון לפי תנועת העננים ברבע השעה האחרונה${radar.motion && radar.motion.kmh >= 5 ? ` (כ-${radar.motion.kmh} קמ״ש)` : ''}.
         היא לא רואה גשם שנוצר או נחלש בדרך, ולכן סבירה לחצי שעה וגסה יותר לשעה. ככל שמתרחקים, הגשם מוצג חיוור יותר,
-        והעיגול המקווקו סביב המקום מראה כמה רחוק ההערכה עלולה לטעות במיקום. החץ מראה לאן נע הגשם.
-        ${R.radar.longOk(radar) ? 'השעה השנייה מוצגת כי בשעה האחרונה ההערכות לשעתיים קדימה פגעו טוב. ' : ''}השירות המטאורולוגי אינו אחראי להערכה הזאת. ◎ = המקום שבחרתם.</p>`;
+        והעיגול המקווקו סביב המקום מראה כמה רחוק ההערכה עלולה לטעות במיקום. ${nearby ? 'הנקודה הכחולה מסמנת את המקום שבחרתם. השטח הכהה מחוץ לטווח המכ״ם. הזום אינו מוסיף דיוק למדידה.' : 'החץ מראה לאן נע הגשם. ◎ = המקום שבחרתם.'}
+        ${R.radar.longOk(radar) ? 'השעה השנייה מוצגת כי בשעה האחרונה ההערכות לשעתיים קדימה פגעו טוב. ' : ''}השירות המטאורולוגי אינו אחראי להערכה הזאת.</p>`;
+    if (nearby) openStreetRadar();
     drawRadar();
   }
   function drawRadar() {
@@ -388,6 +460,7 @@
       tag.className = 'map-tag ' + k;
       tag.textContent = k === 'past' ? 'מכ״ם' : k === 'now' ? 'המכ״ם האחרון' : `הערכה${cur.lead > 60 ? ' גסה' : ''}, +${cur.lead} דק׳`;
     }
+    if (street) { paintStreetRadar(cur); return; }
     const cv = R.$('#map-out canvas'); if (!cv) return;
     const one = cv.closest('.mapone');
     cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';

@@ -20,9 +20,9 @@ import re, sys
 path, v = sys.argv[1], sys.argv[2]
 h = open(path, encoding='utf-8').read()
 h, n1 = re.subn(r'(src="js/[a-z]+\.js)"', r'\1?v=' + v + '"', h)
-h, n2 = re.subn(r'(href="css/style\.css)"', r'\1?v=' + v + '"', h)
-if n1 < 7 or n2 != 1:
-    sys.exit(f'assemble: expected 7 scripts and 1 stylesheet in index.html, found {n1} and {n2}')
+h, n2 = re.subn(r'(href="css/(?:leaflet|style)\.css)"', r'\1?v=' + v + '"', h)
+if n1 < 7 or n2 != 2:
+    sys.exit(f'assemble: expected 7 scripts and 2 stylesheets in index.html, found {n1} and {n2}')
 open(path, 'w', encoding='utf-8').write(h)
 PY
 # The page compares this with its own ?v= when it comes back to the screen and picks up a new deploy

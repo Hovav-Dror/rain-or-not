@@ -524,3 +524,9 @@ svg.wx{display:block;flex:none}
   .ptable .gcol small,.ptable .tmp .sl{display:block;font-size:11px}
   .ptable .tmp .sl .pp{display:none}
 }
+
+#street-radar{height:clamp(300px,52vh,520px);isolation:isolate;border-radius:12px;background:var(--line2);color:#152236}
+#street-radar .leaflet-tile-pane{filter:saturate(.45)}
+#street-radar .radar-cells{image-rendering:pixelated}
+#street-radar .leaflet-control-attribution{background:#fffffff2}
+#street-warning{color:var(--i3)}

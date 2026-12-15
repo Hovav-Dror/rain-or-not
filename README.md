@@ -23,7 +23,10 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
   checks; in the first days of the log it never did, and the 90/120-minute extrapolation lost to persistence) and the rain here is wide and steady; otherwise from the pooled ensemble members' chance for that clock hour.
   When the radar's second hour and the models differ by 40 points or more, the sentence says what the models expect.
   The map's radar view gets the second hour on the same condition, fades the rain the further ahead it is, draws a
-  dashed circle of the forecast's position error around the chosen place, and an arrow of the rain's motion
+  dashed circle of the forecast's position error around the chosen place, and an arrow of the rain's motion on the national map.
+  The local view uses Leaflet 1.9.4 (bundled in js/ and css/) and OpenStreetMap tiles, centered on the forecast
+  location. The browser requests tiles for the visible area directly from tile.openstreetmap.org. Each radar
+  pixel represents the original ~2.5 km cell, even at street zoom.
 - The radar and hourly rain bars share one mm/h legend. Colour and height show intensity. Tap, drag, hover or use the
   arrow keys to see the time, rate or hourly total, and forecast chance. Past hours use gauge readings where available.
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
