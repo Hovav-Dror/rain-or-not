@@ -362,7 +362,20 @@ window.R = window.R || {};
     },
     /** km the forecast's position error grows to by `lead` minutes: the radius whose share of wet cells is the
      *  chance of rain at that lead (a first guess, to be tuned from the verification log, radar-collect.py report) */
-    reach: lead => 2.5 + 0.15 * lead,
+    reach: (lead, spread = 1) => 2.5 + 0.15 * lead * (lead <= 60 ? spread : 1),
+    /** Scale only the growing part of the position error. Give the recent half hour twice the
+     * weight of the hour. With just two headings, halve the adjustment towards the baseline. */
+    spread(j, loc) {
+      if (!j.stability || !loc) return 1;
+      const { rows, spacing } = j.stability, [y, x] = R.radar.rc(j.grid, loc.lat, loc.lon);
+      const pair = rows[Math.round(y / spacing)]?.[Math.round(x / spacing)];
+      if (!pair) return 1;
+      const [recent, hour] = pair;
+      const consistency = hour == null ? recent : (2 * recent + hour) / 3;
+      // Keep the original radius as a floor even for perfectly aligned headings.
+      const adjustment = Math.max(0, Math.min(0.5, (95 - consistency) * 0.03));
+      return 1 + adjustment * (hour == null ? 0.5 : 1);
+    },
     /** the radar at one place: {time, step, j (now.json), past: [mm/h, ... newest], fc: [mm/h at +5 .. +60 min],
      *  chance: [share of wet cells within reach(lead), 0..1], area: share of wet cells within 25 km now,
      *  trend: wet cells of the rain coming here now / 30 minutes ago (null when too little), hind: what the forecast
@@ -373,9 +386,20 @@ window.R = window.R || {};
       if (R.radar.cell(j.grid, lat, lon) < 0) return null;
       const wl = j.levels.findIndex(m => m >= wetMin) + 1;            // the first level that counts as wet
       const share = a => a.length ? a.filter(v => v >= wl).length / a.length : 0;
+      const spread = R.radar.spread(j, loc);
       const fc = j.fc.map(pt), chance = j.fc.map((f, i) => {
-        const p = share(R.radar.disc(j, f, lat, lon, R.radar.reach((i + 1) * j.step)));
-        return i < 2 && fc[i] >= wetMin ? Math.max(p, 0.5) : p;         // wet at the point in the next 10 minutes: at least even odds
+        const lead = (i + 1) * j.step, pointRate = fc[i];
+        const cells = R.radar.disc(j, f, lat, lon, R.radar.reach(lead, spread));
+        const p = share(cells);
+        // As tracks diverge, blend the point estimate with the mean rate on rainy tracks.
+        // Dry tracks already count against probability, so don't count them again in intensity.
+        if (spread > 1 && p > 0) {
+          const wet = cells.filter(v => v >= wl);
+          const mean = wet.reduce((sum, v) => sum + R.radar.rate(j, v), 0) / wet.length;
+          const weight = (spread - 1) * lead / 60;
+          fc[i] = pointRate >= wetMin ? pointRate + weight * (mean - pointRate) : mean;
+        }
+        return i < 2 && pointRate >= wetMin ? Math.max(p, 0.5) : p;         // wet at the point in the next 10 minutes: at least even odds
       });
       // the second hour (every 15 minutes): the typical rain of the wet cells within reach, and their share
       const fc2 = (j.fc2 || []).map(f => {
@@ -393,7 +417,7 @@ window.R = window.R || {};
       const old = j.past.length > 6 ? j.past[j.past.length - 7] : null;
       if (old) { const a = back(30, now), b = back(60, old); if (Math.max(a, b) >= 15) trend = (a + 1) / (b + 1); }
       const hind = j.hind ? pt(j.hind) : null;
-      return { time: j.time, step: j.step, j, past: j.past.map(pt), fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
+      return { time: j.time, step: j.step, j, past: j.past.map(pt), spread, fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
     },
     /** whether the second hour of the extrapolation is worth showing: the two-hour forecasts did well over the
      *  country in the last hour (at least 6 checks, FSS above the usual bar). The 60-minute score was a poor guide:

@@ -28,6 +28,7 @@ Writes into DATA (default /srv/static/weather-data):
                            "fc2": [{"t", "lead", "d"}, ...] the second hour every 15 minutes (75..120), which the page
                                   shows only while the last hour's 60-minute forecasts did well (see `recent_skill`),
                            "motion": {"kmh", "dir"} the typical motion (dir: degrees the rain moves towards, 0 = north),
+                           "stability": optional grid of [30, 60 min] directional consistency percentages or null,
                            "hind": {"lead": 30, "d"} the forecast made 30 minutes ago for the newest frame (see `hind`),
                            "skill": how the extrapolation did in the last hour (see `recent_skill`)}
                           d is run-length coded, row by row from the north-west corner: [level, count, level, count,
@@ -216,14 +217,53 @@ def match(cur, prev):
     return out
 
 
-def motion_field(frames):
+def pair_matches(frames, t):
+    prev = t - dt.timedelta(minutes=PAIR)
+    return match(coarse(frames[t]), coarse(frames[prev])) if t in frames and prev in frames else []
+
+
+def local_heading(vectors, y, x):
+    """Local unit direction, excluding near-stationary and conflicting echoes. Coarse cells are ~5 km."""
+    sy = sx = total = 0
+    for vy, vx, dy, dx, w in vectors:
+        d2 = (vy - y) ** 2 + (vx - x) ** 2
+        speed = math.hypot(dy, dx)
+        if d2 > 12 ** 2 or speed < 0.5: continue
+        weight = w * math.exp(-d2 / 72)
+        sy += weight * dy / speed
+        sx += weight * dx / speed
+        total += weight
+    length = math.hypot(sy, sx)
+    if total < 20 or length < 0.65 * total: return None
+    return sy / length, sx / length
+
+
+def stability_grid(pairs, ny, nx):
+    """Circular resultant length (%) over consecutive 15-minute intervals, newest first."""
+    def score(headings):
+        if None in headings: return None
+        return round(100 * math.hypot(*(sum(axis) for axis in zip(*headings))) / len(headings))
+
+    if not pairs[0] or not pairs[1]: return None
+    spacing = 2 * STRIDE
+    rows = []
+    for y in range(0, ny + spacing, spacing):
+        row = []
+        for x in range(0, nx + spacing, spacing):
+            headings = [local_heading(v, y / 2, x / 2) for v in pairs]
+            recent = score(headings[:2])
+            row.append([recent, score(headings)] if recent is not None else None)
+        rows.append(row)
+    return {'spacing': spacing, 'rows': rows}
+
+
+def motion_field(frames, latest=None):
     """frames: {time: fine grid}. -> (nodes, spacing, (global dy, dx)) with vectors in fine cells per STEP minutes,
     on a node grid every `spacing` fine cells; None when there is too little rain to tell."""
     times = sorted(frames)
     vecs = []
     for t in times[-3:]:
-        t0 = t - dt.timedelta(minutes=PAIR)
-        if t0 in frames: vecs += match(coarse(frames[t]), coarse(frames[t0]))
+        vecs += latest if t == times[-1] and latest is not None else pair_matches(frames, t)
     if sum(v[4] for v in vecs) < 20: return None
     k = 2 * STEP / PAIR   # coarse cells per PAIR -> fine cells per STEP
     # the typical motion: weighted median of each component
@@ -303,6 +343,22 @@ def local_time(t):
     return t.strftime('%Y-%m-%dT%H:%M')
 
 
+def archive_trial(out):
+    """Optional private replay data. Stop at the configured UTC cutoff, even if scans are stale."""
+    folder = f'{DATA}/raw/stability-trial'
+    config = f'{folder}/until-utc'
+    if not os.path.isfile(config): return
+    with open(config) as fh:
+        cutoff = dt.datetime.fromisoformat(fh.read().strip())
+    if dt.datetime.now(dt.timezone.utc) >= cutoff: return
+    stamp = out['time'].replace('-', '').replace(':', '')
+    path = f'{folder}/{stamp}.json.gz'
+    if os.path.exists(path): return
+    record = {k: out[k] for k in ('issued', 'time', 'grid', 'levels', 'step', 'fc', 'stability') if k in out}
+    record['past'] = out['past'][-1:]
+    save(path, record, gz=True)
+
+
 def run():
     meta = json.loads(get(LIST_URL))['data']
     bar = colour_bar(meta['radar_colorbar']['items'])
@@ -332,7 +388,12 @@ def run():
         save(f'{DATA}/public/radar/now.json', out); print('no radar frames'); return
     last = max(frames)
     grid = frames[last]
-    field = motion_field(frames)
+    latest = pair_matches(frames, last)
+    field = motion_field(frames, latest)
+    if field and latest:
+        pairs = [latest] + [pair_matches(frames, last - dt.timedelta(minutes=i * PAIR)) for i in range(1, 4)]
+        stability = stability_grid(pairs, len(grid), len(grid[0]))
+        if stability: out['stability'] = stability
     fc = extrapolate(grid, field)
     ny, nx = len(grid), len(grid[0])
     past = [t for t in sorted(frames) if t >= last - dt.timedelta(minutes=PAST * STEP)]
@@ -357,6 +418,10 @@ def run():
                         for L in range(FC_LEADS * STEP + LONG_STEP, LEADS * STEP + 1, LONG_STEP)],
                 'motion': mot, **{k: v for k, v in extra.items() if v}})
     save(f'{DATA}/public/radar/now.json', out)
+    try:
+        archive_trial(out)
+    except Exception as e:
+        print('trial archive failed', repr(e), file=sys.stderr)
     print(f'radar {local_time(last)}: {len(frames)} frames, {len(past)} past, motion {mot}')
 
 

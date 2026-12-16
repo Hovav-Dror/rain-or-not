@@ -407,7 +407,7 @@
     if (street.image) street.image.setUrl(url);
     else street.image = L.imageOverlay(url, bounds, { className: 'radar-cells' }).addTo(map);
     street.image.setOpacity(Math.max(.32, .62 - lead / 300));
-    if (lead) ring.setRadius(R.radar.reach(lead) * 1000).addTo(map);
+    if (lead) ring.setRadius(R.radar.reach(lead, R.radar.spread(radar, R.state.loc)) * 1000).addTo(map);
     else ring.remove();
   }
 
@@ -490,7 +490,7 @@
     const L = R.state.loc;
     if (lead && L) {
       g.setLineDash([4, 3]); g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.85)';
-      g.beginPath(); g.arc(X(L.lon), Y(L.lat), R.radar.reach(lead) * kmPx, 0, 7); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.arc(X(L.lon), Y(L.lat), R.radar.reach(lead, R.radar.spread(radar, R.state.loc)) * kmPx, 0, 7); g.stroke(); g.setLineDash([]);
     }
     const M = radar.motion;
     if (M && M.kmh >= 5) {

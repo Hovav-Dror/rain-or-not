@@ -485,7 +485,7 @@
       return rainBar(shown, tip, '', shown ? 0.3 + 0.7 * Math.min(1, p) : null);
     };
     const cells = past.map((v, i) => observed(v, (i - past.length) * st)).join('') + observed(now, 0) +
-      Rd.fc.map((v, i) => forecast(v, P[i], min(i))).join('');
+      Rd.fc.map((v, i) => forecast(v, P[i], min(i), Rd.spread > 1 ? 'עוצמה משוערת במסלולי הגשם' : null)).join('');
     const H2 = secondHour(Rd), h1 = past.length + 1 + Rd.fc.length, n = h1 + (H2 ? 1 + H2.cells.length : 0);
     const cells2 = H2 ? '<span></span>' + H2.cells.map(c =>
       forecast(c.v, c.p, c.lead, H2.radar ? 'הערכה גסה' : 'מודלים')).join('') : '';
@@ -539,6 +539,8 @@
       if (K['30'] < K.useful) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ פחות טוב מהרגיל. כדאי לבדוק שוב בעוד רבע שעה.');
       else if (K['30'] >= K.useful + 0.15) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ טוב.');
     }
+    if (rainy && Rd.spread >= 1.2)
+      out.push('כיוון תנועת הגשם באזור השתנה לאחרונה. לכן קשה יותר להעריך מתי יגיע הגשם ובאיזו עוצמה.');
     if (rainy && Rd.area > 0 && Rd.area < 0.15)
       out.push('ממטרים מפוזרים: כל ממטר קטן, אז מעבר לרבע השעה הקרובה התזמון כאן לא מדויק.');
     if (rainy && Rd.trend != null) {

@@ -14,8 +14,10 @@ Static site, no backend, no build step. All data comes live from [Open-Meteo](ht
   when most models had rain in the last two hours and the gauge stayed dry, or the reverse
 - Today also has the next hour from the IMS rain radar (where it is collected): when rain arrives or stops, which way
   the clouds move, and 5-minute bars from half an hour ago to an hour ahead (`server/radar-collect.py`). Each step ahead
-  has a chance of rain: the share of wet cells within a radius that grows with the lead (2.5 km + 0.15 km a minute), the
-  bars fade as it drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
+  uses the share of wet cells within a growing radius (base 2.5 km + 0.15 km a minute) to estimate rain probability.
+  Changes in local radar direction can increase the growth rate by up to 50% for the first hour. As uncertainty grows,
+  the intensity estimate blends the point value with the mean rate in wet cells. When the point is dry, those cells
+  supply the intensity if it rains. The bars fade as probability drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
   forecast of half an hour ago said for now here, how the forecasts did over the country in the last hour, scattered
   showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses).
   After the hour, four 15-minute bars (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
@@ -101,6 +103,12 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   along it an hour ahead, into `public/radar/now.json`. The today card shows the next hour at the chosen place, and
   the map tab has a "מכ״ם" view (the last hour, then the extrapolation). Decoded frames stay in `raw/radar/` for 6 hours.
   The IMS terms require a visible credit and saying IMS isn't responsible for our processing; both views say so.
+  The optional `stability` grid measures the length of the mean unit direction vector over two and four consecutive
+  15-minute intervals. Each heading uses nearby radar matches within roughly 60 km, weighted by distance and match
+  quality. Slow, sparse or conflicting matches can leave a heading unknown. The client weights the 30-minute score
+  twice as much as the 60-minute score. Below 95% consistency each percentage point adds 3% to radius growth,
+  capped at 50%. With only 30 minutes of evidence the adjustment is halved. Missing recent evidence keeps the
+  original forecast. These are provisional settings. Verification logs score the underlying advection grids.
   Cron: `*/5 * * * * cd $HOME/weather-ims && python3 radar-collect.py >> radar.log 2>&1`
   Verification: each run keeps the 10/20/30/45/60-minute leads of its forecast (`raw/radar-fc/`, 2 hours) and scores the
   forecasts made that long before the newest frame against it, over central and southern Israel with the coast, beside
@@ -146,4 +154,6 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 ## Tests
 `node test/run.js <outdir>` drives the app in headless Chromium against mocked Open-Meteo responses (`test/mock.js`) and saves screenshots.
 `node test/hours.test.js` checks the hour conventions without a browser: rain is the total of the hour ending at its time stamp (Open-Meteo, IMS gauges), temperature is read at its time stamp.
+`python3 test/radar-stability.py` and `node test/radar-stability.test.js` check radar direction, forecast spread and missing history.
+
 `node test/rain-bars.test.js` checks the legend, rain levels, tap, hover and keyboard interaction, and fallback without radar using Playwright. Set `CHANNEL=chrome` to use installed Chrome.
