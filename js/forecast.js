@@ -51,7 +51,7 @@
       windows.push({ date: d <= R.addDays(R.todayStr(), 15) ? d : R.todayStr(), from: lastW ? lastW.from : 16, to: lastW ? lastW.to : 21 });
       changed();
     });
-    R.$('#fc-refresh').addEventListener('click', () => load(true));
+    R.$('#fc-refresh').addEventListener('click', () => R.state.loc.live ? R.locate(true) : load(true));
     R.$('#fc-out').addEventListener('click', e => {
       const nd = e.target.closest('[data-next]');
       if (nd) { dayIdx = Math.min(NDAYS - 1, +nd.dataset.next); renderDays(); renderResults(); R.syncURL(); R.$('#fc-days').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
@@ -68,7 +68,24 @@
       const nd = e.target.closest && e.target.closest('[data-next]');
       if (nd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); nd.click(); }
     });
-    R.onLoc(() => { if (R.currentTab === 'forecast') load(); else loadedFor = null; });
+    R.onLoc((loc, force) => {
+      invalidate();
+      if (R.currentTab === 'forecast') load(force);
+    });
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || R.currentTab !== 'forecast' || !data || loading || R.locating) return;
+      if (Date.now() - (data.radarAt || data.ts) >= 4 * 60e3 && mode === 'days' && dayIdx === 0) {
+        const id = generation;
+        R.radar.at(R.state.loc).then(rd => {
+          if (id !== generation || !data || R.currentTab !== 'forecast') return;
+          data.radar = rd;
+          data.radarAt = Date.now();
+          renderResults();
+        }).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', refresh);
+    setInterval(refresh, 5 * 60e3);
     pruneTrend();
   };
 
@@ -133,7 +150,7 @@
       `${best.k} מתוך ${avail.length} מודלים צופים גשם, חציון ${R.fmtMM(best.med)} מ״מ <span class="muted">(בשעות שבחרתם: ${wet} מתוך ${avail.length}, חציון ${R.fmtMM(curMed)})</span></span>` +
       `<button type="button" class="btn ghost sm" data-shift="${wi}" data-f="${best.f}">להעביר את החלון לשם</button></div>`;
   }
-  F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey()) load(); else renderResults(); };
+  F.show = function () { if (loadedFor !== R.locKey(R.state.loc) + '|' + modelsKey() || Date.now() - data.ts >= 5 * 60e3) load(); else renderResults(); };
   F.getWindows = () => shownWindows();
   F.rerender = () => { if (data) renderResults(); };
   const modelsKey = () => R.activeModels().map(m => m.id).join(',');
@@ -190,32 +207,52 @@
     });
   }
 
+  let generation = 0;
+  function invalidate() {
+    generation++;
+    data = loadedFor = loading = null;
+    R.$('#fc-updated').textContent = '';
+    renderDays();
+  }
+  F.waitForLocation = () => {
+    invalidate();
+    R.$('#fc-out').innerHTML = R.loading('מאתר מיקום עדכני…');
+  };
+
   async function load(force) {
+    if (R.locating) return;
     const loc = R.state.loc;
     const key = R.locKey(loc) + '|' + modelsKey();
     const out = R.$('#fc-out');
     if (!force && loading && loading.key === key) return loading.p;
+    const id = ++generation;
     out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
     const opt = { force: !!force };
     const p = (async () => {
+      const radarRequest = R.radar.at(loc).catch(() => null).then(rd => {
+        if (id === generation && rd && mode === 'days' && !dayIdx) {
+          out.innerHTML = departure(rd) + out.innerHTML;
+        }
+        return rd;
+      });
       const [models, ens, ctx, ims, gauge, warns, google, radar] = await Promise.all([
         R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id), opt)])),
         R.allSettled(R.ENSEMBLES.map(m => [m.id, R.fetchJSON(R.api.ensemble(loc, m.id), opt)])),
-        R.fetchJSON(R.api.context(loc), opt).catch(() => null),
+        R.fetchJSON(R.api.context(loc), { ...opt, context: true }).catch(() => null),
         R.ims.forecast(loc),
-        R.ims.gauge(loc),
+        R.ims.gauge(loc, true),
         R.ims.warnings(loc),
         R.google.forecast(loc),
-        R.radar.at(loc).catch(() => null)
+        radarRequest
       ]);
-      if (R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
+      if (id !== generation || R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
       data = { models, ens, ctx, ims, gauge, warns, google, radar, at: R.nowTime(), ts: Date.now() };
       loadedFor = key;
-      renderResults();
+      renderResults(!!force);
     })();
     loading = { key, p };
-    try { await p; } catch (e) { out.innerHTML = R.errorBox('שגיאה בטעינת התחזית: ' + e.message); }
-    finally { loading = null; }
+    try { await p; } catch (e) { if (id === generation) out.innerHTML = R.errorBox('שגיאה בטעינת התחזית: ' + e.message); }
+    finally { if (id === generation) loading = null; }
   }
 
   function ensembleProb(json, model, w) {
@@ -300,12 +337,12 @@
     const n = ens.reduce((a, r) => a + r.n, 0);
     const T = [];
     for (let h = 0; h < 24; h++) {
-      T.push(R.median(R.activeModels().map(m => { const j = data.models[m.id]; return j && !j._error ? R.series(j, 'temperature_2m', m.id).get(w.date, h) : null; })));
+      T.push(R.median(R.activeModels().map(m => { const j = data.models[m.id]; return j && !j._error ? R.series(j, 'temperature_2m', m.id)?.get(w.date, h) ?? null : null; })));
     }
     const tv = T.filter(x => x != null);
     // Icon: the wettest hour of the models' median, the daytime cloud cover, thunder in any hour.
     const md = [];
-    for (let h = w.from; h < 24; h++) md.push(R.median(R.activeModels().map(m => { const j = data.models[m.id]; return j && !j._error ? R.series(j, 'precipitation', m.id).get(w.date, h) : null; })));
+    for (let h = w.from; h < 24; h++) md.push(R.median(R.activeModels().map(m => { const j = data.models[m.id]; return j && !j._error ? R.series(j, 'precipitation', m.id)?.get(w.date, h) ?? null : null; })));
     const sk = Array.from({ length: 24 }, (_, h) => sky(w.date, h));
     const cl = R.mean(sk.slice(Math.max(w.from, 7), 18).map(x => x.cloud));
     const p = n ? Math.round(100 * ens.reduce((a, r) => a + r.p * r.n, 0) / n) : null;
@@ -313,8 +350,188 @@
       icon: R.wxIcon({ p, mm: Math.max(0, ...md.filter(x => x != null)), cloud: cl, thunder: sk.slice(w.from).some(x => x.thunder) }, 22) });
   }
 
+  // Keep elapsed hours separate so they never enter the remaining day's totals.
+  function earlierHours(w, models, open) {
+    if (!w.today || !w.from) return '';
+    const g = data.gauge;
+    let observed = false, estimated = false;
+    const cell = (h, station, model, fmt) => {
+      const reading = station?.get(w.date, h);
+      if (reading != null) {
+        observed = true;
+        return `<td dir="ltr">${fmt(reading)}</td>`;
+      }
+      const value = R.median(models.map(r => r[model]?.get(w.date, h)));
+      if (value == null) return '<td>–</td>';
+      estimated = true;
+      return `<td dir="ltr" class="muted">≈${fmt(value)}</td>`;
+    };
+    let body = '';
+    for (let h = w.from - 1; h >= 0; h--) {
+      body += `<tr><th>${R.hh(h)}</th>${cell(h, g?.tser, 'tser', R.fmtT)}` +
+        `${cell(h, g?.fser, 'aser', R.fmtT)}${cell(h, g?.ser, 'ser', R.fmtMM)}</tr>`;
+    }
+    if (!observed && !estimated) return '';
+    const note = [observed && 'תחנת ' + R.esc(g.st.he), estimated && '≈ הערכת מודלים'].filter(Boolean).join(' · ');
+    return `<details class="earlier"${open ? ' open' : ''}><summary><span>שעות קודמות</span></summary>
+      <p class="muted small plegend">${note}</p>
+      ${historyTable(body)}</details>`;
+  }
+
+  function historyTable(body) {
+    return `<div class="scroll" tabindex="0"><table class="ptable"><thead><tr><th>שעה</th><th>טמפ׳</th><th>מורגש</th><th>גשם במ״מ</th></tr></thead>
+      <tbody>${body}</tbody></table></div>`;
+  }
+
+  // Match server/ims-collect.py apparent(): both sides use humidity and wind in m/s.
+  function comparisonFeel(row, date, h) {
+    const t = row.tser?.get(date, h), rh = row.rh?.get(date, h), wind = row.wind?.get(date, h);
+    if (t == null || rh == null || wind == null || rh < 0 || rh > 100 || wind < 0) return null;
+    const e = rh / 100 * 6.105 * Math.exp(17.27 * t / (237.7 + t));
+    return Math.round(10 * (t + 0.33 * e - 0.70 * wind - 4)) / 10;
+  }
+
+  function dayComparison(hours, now) {
+    // Prefer the hours ahead, while retaining enough context near the end of a period.
+    const active = hours.slice(7, now >= 20 ? 24 : 22);
+    function change(group, key) {
+      let sum = 0, weight = 0, possible = 0;
+      for (const x of group) {
+        const w = x.h >= now ? 3 : 1;
+        possible += w;
+        if (x[key] == null || x.today[key] == null) continue;
+        sum += w * (x.today[key] - x[key]);
+        weight += w;
+      }
+      if (!weight || weight < possible * 0.75) return null;
+      const d = sum / weight;
+      return Math.abs(d) < 1 ? 0 : Math.sign(d) * Math.round(Math.abs(d));
+    }
+    const air = change(active, 't'), feel = change(active, 'feel');
+    if (air == null && feel == null) return 'אתמול לפי שעה';
+    const useFeel = feel != null && feel !== air;
+    const key = feel != null ? 'feel' : 't';
+    const direction = d => d > 0 ? 'חם' : 'קר';
+    const amount = d => Math.abs(d) === 1 ? 'במעלה' : `בכ־${Math.abs(d)}°`;
+    const periods = [['בבוקר', 7, 12], ['בצהריים', 12, 17], ['בערב', 17, 24]]
+      .map(([name, start, end]) => ({ name, end, d: change(active.filter(x => x.h >= start && x.h < end), key) }))
+      .filter(p => p.d != null);
+    const remaining = periods.filter(p => p.end > now);
+    const relevant = remaining.length > 1 ? remaining : periods;
+    const first = relevant.find(p => p.d);
+    const reversal = first && relevant.find(p => first.d * p.d < 0);
+    if (reversal) {
+      return `${first.name} ${direction(first.d)}, ${reversal.name} ${direction(reversal.d)} מאתמול`;
+    }
+    const peak = relevant.find(p => Math.abs(p.d) >= 2 && relevant.every(q => q === p || !q.d));
+    const part = now >= 17 ? remaining[0] : peak;
+    const d = part ? part.d : change(active, key);
+    const when = part ? part.name : 'היום';
+    if (!d) return !part && air && useFeel ? `${direction(air)} יותר, התחושה דומה לאתמול` : `${when} דומה לאתמול`;
+    return `${when} ${useFeel ? 'ירגיש ' : ''}${direction(d)} ${amount(d)} מאתמול`;
+  }
+
+  function yesterdayBlock(w, open, models) {
+    const g = data.gauge;
+    if (!g) return '';
+    const date = R.addDays(w.date, -1);
+    const hours = Array.from({ length: 24 }, (_, h) => {
+      const future = h > w.from;
+      const forecast = key => R.median(models.map(r => r[key]?.get(w.date, h)));
+      const today = {
+        t: (future ? null : g.tser?.get(w.date, h)) ?? forecast('tser'),
+        feel: (future ? null : g.fser?.get(w.date, h)) ?? R.median(models.map(r => comparisonFeel(r, w.date, h))),
+        rain: h < w.from ? g.ser.get(w.date, h) : forecast('ser')
+      };
+      return { h, t: g.tser?.get(date, h), feel: g.fser?.get(date, h), rain: g.ser.get(date, h), today };
+    });
+    if (!hours.some(x => x.t != null || x.feel != null || x.rain != null)) return '';
+
+    const title = dayComparison(hours, w.from);
+    const normal = d => R.localToUTC(R.addDays(d, 1), 0) - R.localToUTC(d, 0) === 24 * 36e5;
+    const stats = (values, day) => {
+      const complete = normal(day);
+      const aggregate = (key, fn) => complete && values.every(x => x[key] != null)
+        ? fn(...values.map(x => x[key])) : null;
+      return [aggregate('t', Math.min), aggregate('t', Math.max), aggregate('feel', Math.min),
+        aggregate('feel', Math.max), values[w.from].t, values[w.from].feel,
+        aggregate('rain', (...mm) => mm.reduce((a, b) => a + b, 0))];
+    };
+    const prev = stats(hours, date), today = stats(hours.map(x => x.today), w.date);
+    const labels = ['מינימום', 'מקסימום', 'מורגש מינ׳', 'מורגש מקס׳', R.hh(w.from), 'מורגש ' + R.hh(w.from), 'גשם במ״מ'];
+    const comparison = labels.map((label, i) => {
+      const rain = i === 6, fmt = rain ? R.fmtMM : R.fmtT;
+      const a = prev[i], b = today[i];
+      const delta = a == null || b == null ? null : rain ? Math.round((b - a) * 10) / 10 : Math.round(b) - Math.round(a);
+      const diff = delta == null ? '–' : (delta > 0 ? '+' : delta < 0 ? '−' : '') + fmt(Math.abs(delta));
+      return `<tr><th scope="row">${label}</th><td dir="ltr">${fmt(a)}</td><td dir="ltr">${fmt(b)}</td><td dir="ltr">${diff}</td></tr>`;
+    }).join('');
+    const partial = [...prev, ...today].some(v => v == null);
+    const body = hours.map(x => `<tr${x.h === w.from ? ' class="same-hour"' : ''}><th>${R.hh(x.h)}</th>` +
+      `<td dir="ltr">${R.fmtT(x.t)}</td><td dir="ltr">${R.fmtT(x.feel)}</td><td dir="ltr">${R.fmtMM(x.rain)}</td></tr>`).join('');
+    return `<details class="yesterday"${open ? ' open' : ''}><summary>${title}</summary>
+      <table class="compare"><thead><tr><th>מדד</th><th>אתמול</th><th>היום</th><th>שינוי</th></tr></thead>
+      <tbody>${comparison}</tbody></table>
+      <div class="muted small">היום משלב מדידות ותחזית. התחושה מחושבת לפי טמפרטורה, לחות ורוח.${partial ? ' נתונים חלקיים מסומנים במקף.' : ''}</div>
+      <b>אתמול · ${R.ddmm(date)}</b> <span class="muted small">תחנת ${R.esc(g.st.he)}</span>
+      ${historyTable(body)}</details>`;
+  }
+
+  function dryHours(w, stats, models, medT) {
+    if (!medT.some(t => t != null) || !models.length ||
+        models.some(r => r.partial || r.total >= R.settings.threshold || r.vals.some(v => v >= 0.05))) return false;
+    if (w.today && (data.gauge?.now?.r60 >= NOT_DRY || data.radar?.chance?.some(p => p >= 0.15))) return false;
+    // Low hourly probabilities alone are common even when every source predicts zero mm.
+    const rainViewChance = 20;
+    const signalsRain = (src, h) => src &&
+      (src.ser.rain.get(w.date, h) >= 0.05 || src.ser.chance.get(w.date, h) >= rainViewChance);
+    return stats.every(({ p }, i) => {
+      const h = w.from + i;
+      return p != null && p < rainViewChance && !sky(w.date, h).thunder &&
+        !signalsRain(data.ims, h) && !signalsRain(data.google, h);
+    });
+  }
+
+  // Speed is instantaneous at h, the gust is the maximum through h+1 (R.series).
+  function hourlyWind(w) {
+    const speed = R.series(data.ctx, 'wind_speed_10m', '');
+    const gust = R.series(data.ctx, 'wind_gusts_10m', '');
+    const fmt = v => Number.isFinite(v) && v >= 0 ? Math.round(v) : '–';
+    return h => {
+      const v = fmt(speed?.get(w.date, h)), g = fmt(gust?.get(w.date, h));
+      return `<td class="wind" dir="ltr" aria-label="רוח ${v}, משב עד ${g} קמ״ש">${v}${v === '–' && g === '–' ? '' : ` <span class="muted">(${g})</span>`}</td>`;
+    };
+  }
+  const windHeading = '<th class="wind" scope="col">רוח <small>קמ״ש</small><br>(משב)</th>';
+
+  function hourlyUV(w) {
+    const series = R.series(data.ctx, 'uv_index', '');
+    return h => {
+      const { value, level, description } = uvLevel(series?.get(w.date, h));
+      const label = value == null ? 'אין נתון' : value + ' · קרינה ' + description;
+      return `<td class="uv-hour uv-${level}" aria-label="UV ${label}">${value ?? '—'}</td>`;
+    };
+  }
+  const uvHeading = '<th class="uv-hour" scope="col" title="מדד קרינה ממוצע בשעה">UV</th>';
+
+  function temperatureTable(w, stats, medT, medA) {
+    const uv = hourlyUV(w), wind = hourlyWind(w);
+    const skies = stats.map((_, i) => sky(w.date, w.from + i));
+    const clouds = skies.some(s => s.cloud != null);
+    const feels = medA.some(t => t != null);
+    const body = stats.map(({ p }, i) => {
+      const s = skies[i];
+      return `<tr><th>${R.hh(w.from + i)}</th><td class="wxc">${R.wxIcon({ ...s, p, mm: 0 })}</td>
+        <td dir="ltr"><b>${R.fmtT(medT[i])}</b></td>${feels ? `<td dir="ltr">${R.fmtT(medA[i])}</td>` : ''}
+        ${clouds ? `<td>${s.cloud == null ? '–' : Math.round(s.cloud) + '%'}</td>` : ''}<td class="muted">${p}%</td>${wind(w.from + i)}${uv(w.from + i)}</tr>`;
+    }).join('');
+    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th></th><th>טמפ׳</th>
+      ${feels ? '<th>מורגש</th>' : ''}${clouds ? '<th>עננות</th>' : ''}<th class="chance">סיכוי לגשם</th>${windHeading}${uvHeading}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
   /** The table under the sentence: for each hour the chance it isn't dry, typical and peak rain, temperature. */
   function hourTable(w, st, medT, medA) {
+    const uv = hourlyUV(w), wind = hourlyWind(w);
     const anyEns = st.some(x => x.src === 'ens');
     const G = data.google;
     const gc = G ? st.map((_, i) => G.ser.chance.get(w.date, w.from + i)) : [];
@@ -327,14 +544,49 @@
       return `<tr><th>${R.hh(w.from + i)}</th><td class="wxc">${icon}</td>` +
         `<td>${x.p == null ? '–' : `<span class="pbar"><i style="width:${x.p}%"></i></span><b>${x.p}%</b>`}</td>` +
         (showG ? `<td class="gcol">${gc[i] == null ? '–' : `${Math.round(gc[i])}%${gr != null && gr >= 0.05 ? `<small class="c-${R.iClass(gr)}"> ${R.fmtMM(gr)}</small>` : ''}`}</td>` : '') +
-        `<td>${amt}</td><td class="tmp"><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"><span class="pp"> (</span><span dir="ltr">${R.fmtT(medA[i])}</span><span class="pp">)</span></span></td></tr>`;
+        `<td class="amount">${amt}</td><td class="tmp"><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"><span class="pp"> (</span><span dir="ltr">${R.fmtT(medA[i])}</span><span class="pp">)</span></span></td>${wind(w.from + i)}${uv(w.from + i)}</tr>`;
     }).join('');
-    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th></th><th><span class="p1">סיכוי שלא יהיה יבש</span><span class="p2">סיכוי<br>לגשם</span></th>${showG ? '<th class="gcol">גוגל<br><small>סיכוי · מ״מ</small></th>' : ''}<th><span class="p1">אופייני / שיא</span><span class="p2">מ״מ</span><br><small><span class="p1">מ״מ בשעה</span><span class="p2">אופייני/שיא</span></small></th><th>טמפ׳<br><small>(מורגש)</small></th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    return `<div class="scroll"><table class="ptable"><thead><tr><th>שעה</th><th></th><th><span class="p1">סיכוי שלא יהיה יבש</span><span class="p2">סיכוי<br>לגשם</span></th>${showG ? '<th class="gcol">גוגל<br><small>סיכוי · מ״מ</small></th>' : ''}<th><span class="p1">אופייני / שיא</span><span class="p2">מ״מ</span><br><small><span class="p1">מ״מ בשעה</span><span class="p2">אופייני/<wbr>שיא</span></small></th><th>טמפ׳<br><small>(מורגש)</small></th>${windHeading}${uvHeading}</tr></thead><tbody>${rows}</tbody></table></div>` +
       `<p class="muted small plegend">${anyEns
         ? `לפי ${st.find(x => x.src === 'ens').n} ריצות אנסמבל. "אופייני" הוא החציון של הריצות שבהן יורד גשם באותה שעה, ו"שיא" הוא מה שריצה אחת מכל עשר כאלה צופה או יותר. האנסמבל האירופי והאמריקאי נותנים סכום ל-3 שעות, שמחולק שווה בין השעות.`
         : 'לפי המודלים (האנסמבלים לא זמינים): הסיכוי הוא כמה מהמודלים צופים גשם, "שיא" הוא המודל הגשום ביותר.'}` +
       ` האייקון: הגשם לפי הסיכוי והכמות בשורה, השמיים לפי כיסוי העננים.` +
       (showG ? ` עמודת גוגל: הסיכוי והכמות של Google Weather ל${R.esc(G.place.name)}, מתעדכנים כל 3 שעות. היא לא נכללת בחישוב שלנו.` : '') + `</p>`;
+  }
+
+  function uvLevel(peak) {
+    // Classify the same whole number we display. Zero is a valid forecast.
+    const value = Number.isFinite(peak) && peak >= 0 ? Math.round(peak) : null;
+    const [level, description] = value == null ? ['missing', '']
+      : value < 3 ? ['low', 'נמוכה']
+      : value < 6 ? ['moderate', 'בינונית']
+      : value < 8 ? ['high', 'גבוהה']
+      : value < 11 ? ['very-high', 'גבוהה מאוד'] : ['extreme', 'קיצונית'];
+    return { value, level, description };
+  }
+
+  function todayLabel(date) {
+    const daily = data.ctx?.daily;
+    const i = daily?.time?.indexOf(date);
+    const { value, level, description } = uvLevel(daily?.uv_index_max?.[i]);
+    const explanation = value == null ? 'אין כרגע תחזית למדד הקרינה היום.'
+      : `שיא מדד הקרינה הצפוי היום הוא ${value}. רמת הקרינה בשיא ${description}.`;
+    return `<div class="signals">
+      <details class="air-info">
+        <summary class="muted" title="תחזית אזורית לפי מדד US AQI">איכות אוויר באזור <b class="air-value">${R.air ? '…' : '—'}</b></summary>
+        <div class="small">
+          <div class="air-data" aria-live="polite">${R.air ? 'טוען את התחזית האזורית…' : 'תחזית איכות האוויר האזורית אינה זמינה כרגע.'}</div>
+          <div class="muted">תחזית אזורית ברזולוציה של כ־45 ק״מ. מדד נמוך יותר מציין אוויר נקי יותר.</div>
+          <a href="https://open-meteo.com/en/docs/air-quality-api" target="_blank" rel="noopener">CAMS דרך Open-Meteo</a> ·
+          <a href="https://air.sviva.gov.il/" target="_blank" rel="noopener">תחנות בישראל</a>
+        </div>
+      </details>
+      <details class="uv-info">
+      <summary class="muted wc-label">
+        <span class="uv-peak uv-${level}">שיא <bdi>UV</bdi> צפוי היום <bdi>${value ?? '—'}</bdi></span>
+      </summary><div class="small">${explanation}</div>
+      </details>
+    </div>`;
   }
 
   /** Today only: what the nearest gauge says now, and when it last rained. */
@@ -343,9 +595,9 @@
     const t = N && N.t != null ? N.t : medT[0], f = N && N.f != null ? N.f : medA[0];
     let state = '', note = '', src;
     if (G && N) {
-      if (N.r60 != null && N.r60 >= NOT_DRY) state = `יורד גשם <small>(${R.fmtMM(N.r60)} מ״מ בשעה האחרונה)</small>`;
+      if (N.r60 != null && N.r60 >= NOT_DRY) state = `נמדד גשם <small>(${R.fmtMM(N.r60)} מ״מ בשעה האחרונה)</small>`;
       else {
-        state = 'יבש עכשיו';
+        state = N.r60 === 0 ? 'לא נמדד גשם בשעה האחרונה' : 'עכשיו';
         // The last hour with rain, up to two days back.
         const nh = R.nowHour();
         for (let k = 1; k <= 48; k++) {
@@ -364,6 +616,13 @@
     const icon = R.wxIcon(Object.assign({ p: N && N.r60 != null ? (wetNow ? 100 : 0) : null, mm: N ? N.r60 : 0 }, sky(R.todayStr(), R.nowHour())), 40);
     return `<div class="nowb">${icon}<div class="nowt" dir="ltr">${R.fmtT(t)}</div><div><b class="nows">${state || 'עכשיו'}</b>` +
       `<span class="small">מורגש <span dir="ltr">${R.fmtT(f)}</span>${note ? ' · ' + note : ''}</span><span class="muted small">${src}</span></div></div>`;
+  }
+
+  function measured(n, open) {
+    if (!n) return '';
+    const list = [['rh','לחות','%'],['dew','נקודת טל','°'],['wind','רוח',' קמ״ש'],['gust','משב',' קמ״ש']]
+      .filter(([k]) => Number.isFinite(n[k])).map(([k,label,u]) => label + ' ' + n[k] + u);
+    return list.length ? '<details class="small measured"' + (open ? ' open' : '') + '><summary>מדידות נוספות בתחנה</summary>' + list.join(' · ') + '</details>' : '';
   }
 
   function rainKey() {
@@ -443,6 +702,34 @@
   const RADAR_WET = 0.2;   // mm/h: the radar's lightest steps (0.1) are often a few drops, or noise
   const LIKELY = 0.5, MAYBE = 0.25, SURE_MIN = 30;   // chance bars; minutes ahead up to which a time is given flatly
   const DIRS = ['צפונה', 'לצפון-מזרח', 'מזרחה', 'לדרום-מזרח', 'דרומה', 'לדרום-מערב', 'מערבה', 'לצפון-מערב'];
+  // Compare consecutive five-minute slots still ahead of the user, not the radar frame.
+  function departure(rd) {
+    if (!rd || !rd.time || !rd.step || !rd.chance?.length) return '';
+    const age = (Date.now() - R.radar.utc(rd.time)) / 60000;
+    if (!(age >= -1 && age <= 20)) return '';
+    const risk = rd.chance, dt = rd.step, first = Math.max(0, Math.floor(age / dt));
+    if (!risk.every(Number.isFinite) || first >= risk.length) return '';
+    if (Math.max(...risk) < 0.05 && rd.past.at(-1) < RADAR_WET) return '';
+    const wet = first === 0 ? rd.past.at(-1) >= RADAR_WET : risk[first-1] >= MAYBE;
+    const clock = i => {
+      const { h, m } = R.radar.plus(rd.time, dt * i);
+      return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+    };
+    let msg = '';
+    for (let i = first; i < risk.length;) {
+      if (risk[i] >= MAYBE) { i++; continue; }
+      const start = i === first && !wet ? first : i+1;
+      while (i < risk.length && risk[i] < MAYBE) i++;
+      if (i * dt - Math.max(age, start * dt) >= 15) {
+        msg = (start === first ? 'מעכשיו' : 'מ־' + clock(start)) + ' עד ' + clock(i) + ' הסיכוי לגשם נמוך';
+        break;
+      }
+    }
+    return '<div class="departure"><strong>' + (msg || 'לא מסתמנת הפוגה של רבע שעה בסיכון נמוך לגשם') +
+      '</strong><small>הערכת מכ״ם השירות המטאורולוגי מ־' + R.esc(rd.time.slice(11,16)) + ' · באחריות האתר בלבד</small></div>';
+  }
+
+  F.departure = departure;
   function radarBlock() {
     const Rd = data.radar; if (!Rd) return '';
     const wet = v => v >= RADAR_WET, st = Rd.step, now = Rd.past[Rd.past.length - 1], P = Rd.chance;
@@ -466,6 +753,13 @@
         const m = P.indexOf(top);
         say = `ייתכן גשם בשעה הקרובה (סיכוי של כ-${pct(top)}, בעוד כ-${min(m)} דקות)`;
       } else say = top >= 0.05 ? 'לא צפוי גשם בשעה הקרובה, אבל יש גשם באזור' : 'לא צפוי גשם בשעה הקרובה';
+    }
+    const age = Math.floor((Date.now() - R.radar.utc(Rd.time)) / 60000);
+    if (age >= st) {
+      const next = P.findIndex((p,i) => min(i) > age && p >= MAYBE);
+      const end = R.radar.plus(Rd.time, next < 0 ? P.length * st : min(next));
+      const at = String(end.h).padStart(2,'0') + ':' + String(end.m).padStart(2,'0');
+      say = next < 0 ? 'הסיכוי לגשם נמוך עד ' + at : 'ייתכן גשם בסביבות ' + at;
     }
     const M = Rd.motion, mv = M && M.kmh >= 5 ? `העננים נעים ${DIRS[Math.round(M.dir / 45) % 8]} בכ-${M.kmh} קמ״ש` : '';
     const past = Rd.past.slice(-7, -1);
@@ -633,17 +927,21 @@
     return txt;
   }
 
-  function renderResults() {
+  function renderResults(forceAir = false) {
     const out = R.$('#fc-out');
     R.$('#fc-updated').textContent = data ? 'עודכן ' + data.at : '';
     R.$('#fc-refresh').title = data ? 'רענון (עודכן ' + data.at + ')' : 'רענון';
     if (!data) return;
+    if (data.radar && Date.now() - R.radar.utc(data.radar.time) > 30 * 60000) data.radar = null;
     renderDays();
     const ms = R.activeModels();
     // Keep the hourly sections the user opened open across re-renders.
     // Hourly detail: open by default; closing it is remembered. A card already on screen keeps its own state.
     const cardKey = w => w.date + '_' + w.from + '_' + w.to;
     const shown = new Map(Array.from(out.querySelectorAll('.wcard[data-k]')).map(c => [c.dataset.k, !!c.querySelector('details.hourly[open]')]));
+    const yesterdayOpen = !!out.querySelector('.yesterday[open]');
+    const measuredOpen = !!out.querySelector('.measured[open]');
+    const earlier = out.querySelector('.earlier[open]')?.closest('.wcard').dataset.k;
     const why = new Set(Array.from(out.querySelectorAll('.wcard[data-k] details.why[open]')).map(d => d.closest('.wcard').dataset.k));
     const isOpen = w => shown.has(cardKey(w)) ? shown.get(cardKey(w)) : hourlyPref();
     const list = shownWindows();
@@ -659,7 +957,9 @@
         const s = R.sumVals(vals, false);
         const tser = j && !j._error ? R.series(j, 'temperature_2m', m.id) : null;
         const aser = j && !j._error ? R.series(j, 'apparent_temperature', m.id) : null;
-        return { m, ser, vals, ...s, err: j && j._error,
+        const rh = w.today && R.series(j, 'relative_humidity_2m', m.id);
+        const wind = w.today && R.series(j, 'wind_speed_10m', m.id);
+        return { m, ser, tser, aser, rh, wind, vals, ...s, err: j && j._error,
           tvals: R.windowVals(tser, w.date, w.from, w.to), avals: R.windowVals(aser, w.date, w.from, w.to) };
       });
       // Typical temperature per hour = median of the models, so one outlier model doesn't skew it.
@@ -679,7 +979,7 @@
       if (R.watch && !w.today) R.watch.seen(w, R.state.loc, wet, avail.length);
       // Median of the models for each hour: what the summary sentence and the short card describe.
       const md = rows[0].vals.map((_, i) => R.median(avail.map(r => r.vals[i])));
-      const label = w.today ? 'היום · מעכשיו עד חצות' : mode === 'days' ? `${R.dayLabel(w.date)} · כל היום` : `${R.dayLabel(w.date)} · ${R.range(w.from, w.to)}`;
+      const label = mode === 'days' ? `${R.dayLabel(w.date)} · כל היום` : `${R.dayLabel(w.date)} · ${R.range(w.from, w.to)}`;
       const sent = summary(md, wet, avail.length, w);
       const dots = `<span class="dots" aria-hidden="true">${rows.map(r => `<i class="${r.total == null ? 'na' : r.total >= thr ? 'y' : 'n'}" title="${R.esc(r.m.he)}"></i>`).join('')}</span>`;
       const medTot = avail.length ? R.median(avail.map(r => r.total)) : null;
@@ -835,8 +1135,9 @@
         const bt = R.median(avail.map(r => base.t[r.m.id]).filter(x => x != null));
         if (bt != null && Math.abs(medTot - bt) >= 0.5) since = ` · <span class="mtrend ${medTot > bt ? 'up' : 'down'}">${medTot > bt ? '▲ יותר' : '▼ פחות'} גשם מלפני ${agoText(data.ts - base.at)} (${R.fmtMM(bt)} מ״מ)</span>`;
       }
+      const dry = dryHours(w, stats, avail, medT);
       const dayStrip = w.today ? dayBars(w, md, stats, !data.radar, avail) : '';
-      const tLine = [tR ? `<b dir="ltr">${span(tR)}</b>` : '', ctxGust != null ? `משבים עד <b>${ctxGust}</b> קמ״ש` : ''].filter(Boolean).join('<span class="sep">·</span>');
+      const tLine = [w.today ? 'עד חצות' : '', tR ? `<b dir="ltr">${span(tR)}</b>` : '', ctxGust != null ? `משבים עד <b>${ctxGust}</b> קמ״ש` : ''].filter(Boolean).join('<span class="sep">·</span>');
       // Hour by hour, one square per model, then the median and the temperature.
       const gExt = [data.ims ? { c: R.IMS_COL, ser: data.ims.ser.rain } : null, data.google ? { c: R.GOOGLE_COL, ser: data.google.ser.rain } : null].filter(Boolean);
       const grid = `<div class="hgrid" style="--n:${rows.length + gExt.length}">
@@ -852,9 +1153,12 @@
       return `
       <article class="card wcard" data-wi="${wi}" data-k="${cardKey(w)}">
         <header class="wc-head">
-          <p class="muted wc-label">${label}</p>
+          ${w.today ? todayLabel(w.date) : `<p class="muted wc-label">${label}</p>`}
+          ${w.today ? departure(data.radar) : ''}
           ${w.today ? nowBlock(w, medT, medA) : ''}
           ${w.today ? radarBlock() : ''}
+          ${w.today ? measured(data.gauge?.now, measuredOpen) : ''}
+          ${w.today ? yesterdayBlock(w, yesterdayOpen, rows) : ''}
           ${w.today ? realityCheck(rows) : ''}
           <h3 class="wc-sum ${v.cls}">${sent}</h3>
           ${imsDiff(w, md)}
@@ -864,8 +1168,9 @@
         ${dayStrip}
         ${warnBox}
         ${mode === 'custom' ? bestSlot(w, wi, rows, wet, avail, thr) : ''}
-        <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">סיכוי, כמות וטמפרטורה</span></summary>
-          ${hourTable(w, stats, medT, medA)}
+        <details class="hourly"${isOpen(w) ? ' open' : ''}><summary><span>לפי שעה</span><span class="muted small">${dry ? (aR ? 'טמפרטורה ומורגש' : 'טמפרטורה') : 'סיכוי, כמות וטמפרטורה'}</span></summary>
+          ${earlierHours(w, rows, earlier === cardKey(w))}
+          ${dry ? temperatureTable(w, stats, medT, medA) : hourTable(w, stats, medT, medA)}
         </details>
         <details class="why"${why.has(cardKey(w)) ? ' open' : ''}><summary>למה? השמ״מ, ${data.google ? 'גוגל, ' : ''}כל מודל, אנסמבל ומד הגשם</summary>
           ${imsLine}${googleLine}
@@ -885,6 +1190,7 @@
         ${acts ? `<div class="ctx wacts">${acts}</div>` : ''}
       </article>`;
     }).join('');
+    R.air?.mount(forceAir);
     out.querySelectorAll('.rain-strip').forEach(bindRainStrip);
     tcharts.forEach(c => R.lineChart(out.querySelector(`.tchart[data-wi="${c.wi}"]`), { x: c.x, series: c.series, yAuto: true, yFmt: v => Math.round(v) + '°' }));
   }

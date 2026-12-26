@@ -366,6 +366,26 @@ body.returning .hero{padding-block:18px 16px}
 .days::-webkit-scrollbar{display:none}
 .wc-head{display:block;padding:14px 18px 6px}
 .wc-label{margin:0;font-size:13px}
+.signals{position:relative;padding-top:23px}
+.signals summary{display:flex;align-items:center;gap:5px;list-style:none;cursor:pointer;font-size:13px;position:absolute;inset-block-start:-7px;min-height:38px;white-space:nowrap}
+.signals summary::-webkit-details-marker{display:none}
+.uv-info summary{inset-inline-end:0}
+.air-info summary{inset-inline-start:0}
+.signals summary::after{content:'⌄';display:inline-block}
+.signals [open]>summary::after{transform:rotate(180deg)}
+.signals .small{padding-block:7px 4px}
+.uv-peak{font-weight:500}
+.air-value{font-variant-numeric:tabular-nums}
+.air-good{color:#6ee7a5}.air-moderate{color:#fcd34d}.air-sensitive{color:#fdad65}
+.air-poor{color:#ff8585}.air-very-poor{color:#d4a5ff}.air-hazard{color:#ff90bf}
+.air-next{display:flex;justify-content:space-around;background:var(--bg2);border-radius:8px;margin-block:6px;padding:5px 0}
+.air-next>span{display:grid;justify-items:center;font-variant-numeric:tabular-nums}
+@media(max-width:350px){.signals summary{gap:3px;font-size:12px}}
+.uv-low,.uv-missing{color:var(--mute)}
+.uv-moderate{color:var(--ink)}
+.uv-high{color:var(--warn)}
+.uv-very-high{color:#ff8585}
+.uv-extreme{color:#d4a5ff}
 .wc-head h3.wc-sum{font-size:22px;font-weight:700;line-height:1.3;margin:4px 0 0}
 .wc-sum.v-dry,.wc-sum.v-mostly-dry{color:#86efac;background:none}
 .wc-sum.v-unsure{color:#fde68a;background:none}
@@ -373,14 +393,32 @@ body.returning .hero{padding-block:18px 16px}
 .wc-sum.v-na{background:none}
 .wcard .agree{padding:4px 18px 8px}
 .dots i.n{background:var(--i0)}
-.tline{display:flex;gap:8px;align-items:center;padding:0 18px 12px;font-size:14px;color:var(--mute)}
+.tline{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 18px 12px;font-size:14px;color:var(--mute)}
 .tline b{color:var(--ink);font-weight:500}
 .tline .sep{opacity:.6}
 .hourly summary,.why summary{display:flex;justify-content:space-between;align-items:center;gap:8px;list-style:none}
 .hourly summary::-webkit-details-marker,.why summary::-webkit-details-marker{display:none}
 .hourly summary>span:first-child{color:var(--ink);font-weight:500}
 .hourly summary::after,.why summary::after{content:'⌄';color:var(--mute);transition:transform .2s}
-.hourly[open] summary::after,.why[open] summary::after{transform:rotate(180deg)}
+.hourly[open]>summary::after,.earlier[open]>summary::after,.why[open] summary::after{transform:rotate(180deg)}
+.earlier{background:var(--bg2);border-block:1px solid var(--line);margin-bottom:6px}
+.earlier>summary{padding-block:9px}
+.yesterday{font-size:14px}
+.yesterday>summary{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;list-style:none;font-weight:500}
+.yesterday>summary::-webkit-details-marker{display:none}
+.yesterday>summary::after{content:'⌄';color:var(--mute)}
+.yesterday[open]>summary::after{transform:rotate(180deg)}
+.compare{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.compare th,.compare td{text-align:center;padding:5px 1px;border-bottom:1px solid var(--line)}
+.compare th{font-weight:500;color:var(--mute)}
+.compare th:first-child{text-align:right}
+.compare td:nth-child(3){font-weight:700}
+.compare+.small{margin:6px 0 12px}
+.yesterday>.scroll{margin-block:8px}
+.yesterday .same-hour{background:var(--bg2);font-weight:600}
+.yesterday>.scroll,.earlier>.scroll{max-height:min(38vh,280px)}
+.earlier tr{height:35px}
+.yesterday thead th,.earlier thead th{position:sticky;top:0;background:var(--bg2);padding-block:8px}
 .hourly summary .small{margin-inline-start:auto}
 .hgrid{padding:0 14px 6px;font-variant-numeric:tabular-nums}
 .hgrid .hr{display:grid;grid-template-columns:44px repeat(var(--n),minmax(0,1fr)) 84px 34px;gap:3px;align-items:center;padding:2px 0;font-size:13px}
@@ -471,6 +509,8 @@ body.returning .hero{padding-block:18px 16px}
 .ptable th,.ptable td{padding:5px 8px;text-align:right;white-space:nowrap;border-top:1px solid var(--panel2)}
 .ptable thead th{font-size:11px;color:var(--mute);font-weight:500;border-top:none;line-height:1.3}
 .ptable tbody th{font-weight:500;color:var(--mute)}
+.ptable .wind{text-align:center;font-variant-numeric:tabular-nums}
+.ptable .uv-hour{text-align:center;font-weight:500}
 .ptable .sl{color:var(--mute);font-size:12px}
 .pbar{display:inline-block;width:64px;height:8px;background:var(--i0);border-radius:4px;vertical-align:middle;margin-inline-end:6px;overflow:hidden}
 .pbar i{display:block;height:100%;background:var(--acc);border-radius:4px}
@@ -514,7 +554,7 @@ svg.wx{display:block;flex:none}
 .warns .warn.w-yellow{background:#713f1230;border-color:#eab30888}
 /* hour table on phones: fits without sideways scrolling */
 .ptable .p2{display:none}
-@media (max-width:520px){
+@media (max-width:620px){
   .ptable{font-size:13px}
   .ptable th,.ptable td{padding:5px 3px}
   .ptable td.wxc{width:24px;padding:2px 0}
@@ -525,8 +565,56 @@ svg.wx{display:block;flex:none}
   .ptable .tmp .sl .pp{display:none}
 }
 
+@media (max-width:430px){
+  .ptable .tmp + .wind span{display:block}
+  .ptable .wind span{font-size:11px}
+  .ptable .chance{white-space:normal;width:32px}
+  .ptable .pbar{display:none}
+  .ptable th,.ptable td{padding-inline:2px}
+}
+
+/* Keep the wind and UV columns visible next to the rain forecast on narrow phones. */
+@media (max-width:380px){
+  .ptable .amount .sl{display:none}
+  .ptable .amount b{display:block}
+  .ptable .amount,.ptable .p2{text-align:center}
+  .ptable small .p2{white-space:normal}
+  .ptable th.wind{white-space:normal;width:36px}
+  .ptable th.wind small{display:block}
+  .ptable th.wind br{display:none}
+  .ptable td.wind{white-space:nowrap}
+  .ptable .muted + .wind{min-width:48px}
+  .ptable .gcol small{white-space:normal}
+  .ptable th.gcol{width:36px}
+}
+
 #street-radar{height:clamp(300px,52vh,520px);isolation:isolate;border-radius:12px;background:var(--line2);color:#152236}
 #street-radar .leaflet-tile-pane{filter:saturate(.45)}
 #street-radar .radar-cells{image-rendering:pixelated}
 #street-radar .leaflet-control-attribution{background:#fffffff2}
 #street-warning{color:var(--i3)}
+
+/* Forecast key */
+.forecast-key,.forecast-key summary{scroll-margin-top:68px}
+.forecast-key{font-size:14px;padding-block:14px 4px}
+.forecast-key details{border-top:1px solid var(--line)}
+.forecast-key summary{display:flex;align-items:center;gap:9px;min-height:46px;cursor:pointer;list-style:none;font-size:15px}
+.forecast-key summary::-webkit-details-marker{display:none}
+.forecast-key summary::after{content:'';margin-inline-start:auto;margin-inline-end:4px;width:7px;height:7px;border:solid var(--mute);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.forecast-key [open] summary::after{transform:rotate(225deg)}
+.forecast-key p{color:var(--mute);margin:0 0 12px}
+.forecast-key dl{background:var(--bg2);border-radius:10px;padding:6px 12px;margin:0 0 14px}
+.forecast-key dl div{display:grid;grid-template-columns:4.5em 1fr;padding-block:4px}
+.forecast-key dt{text-align:right;font-variant-numeric:tabular-nums}
+.forecast-key dd{margin:0}
+
+.departure{padding:10px 12px;border-inline-start:3px solid var(--i2);border-radius:8px;background:var(--panel2);margin-block:8px}
+.departure small,#tab-history small{display:block;color:var(--mute)}
+.hist-select,.hist-axis{display:flex;justify-content:space-between;gap:10px}
+#tab-history label{display:block;flex:1;min-width:0;margin-block:5px}
+#tab-history select,#tab-history input{display:block;width:100%;min-width:0;min-height:42px;border:1px solid var(--line2);border-radius:9px;padding:6px;background:var(--panel2)}
+#tab-history svg{display:block;width:100%;margin-top:12px}
+#tab-history ul{padding-inline-start:20px}
+#tab-history summary{cursor:pointer;padding:10px 0}
+.hist-axis{padding:4px 0;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
+@media(max-width:520px){.tabs{padding:6px 3px;gap:0;justify-content:space-evenly}.tabs button{padding:9px 4px;font-size:clamp(12px,3.75vw,15px)}}

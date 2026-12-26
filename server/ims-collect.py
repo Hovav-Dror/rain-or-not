@@ -120,10 +120,28 @@ def apparent(t, rh, ws):
 
 
 def obs():
+    try:
+        collect_ims()
+    finally:
+        # Keep agriculture independent of a failed IMS request.
+        try:
+            import agro
+            now = dt.datetime.now(JERUSALEM)
+            if now.hour in (6, 10, 14, 18, 22) and now.minute < 20:
+                agro.sync(DATA)
+        except Exception as e:
+            print('agro failed:', e, file=sys.stderr)
+
+
+def collect_ims():
     root = ET.fromstring(get(OBS_URL))
     with locked(): _obs(root)
-    try: warn()  # runs with obs (every 20 minutes), so no extra cron line is needed
+    try: warn()
     except Exception as e: print('warn failed:', e, file=sys.stderr)
+    try:
+        from local_history import update_ims
+        update_ims(DATA, load_stations().values())
+    except Exception as e: print('history failed:', e, file=sys.stderr)
 
 
 def merge(path, hours, fill_only=False, replace=()):
@@ -185,13 +203,15 @@ def now_values(hours):
     last_t, last = flat[-1]
     rec = [v['r'] for t, v in flat if t > last_t - dt.timedelta(minutes=60) and v.get('r') is not None and v['r'] >= 0]
     end = (last_t + dt.timedelta(minutes=10)).astimezone(JERUSALEM)
-    return {'at': end.strftime('%Y-%m-%dT%H:%M'), 't': last.get('t'), 'f': last.get('f'), 'r60': round(sum(rec), 2) if rec else None}
+    return {**{k: last.get(k) for k in ('rh','wind','gust','dew','t','f')},
+            'at': end.strftime('%Y-%m-%dT%H:%M'), 'r60': round(sum(rec), 2) if len(rec) == 6 else None}
 
 
 def _obs(root):
     touched = {}  # station -> set of hour keys
     irregular = set()
     raw = load(f'{DATA}/raw/obs-recent.json', {})
+    from local_history import valid, dew
     for o in root.iter('Observation'):
         rain = (o.findtext('Rain') or '').strip()
         if rain == '': continue
@@ -201,9 +221,16 @@ def _obs(root):
             irregular.add(int(stn)); continue
         start = end - dt.timedelta(minutes=10)            # a 10-minute value belongs to the hour it started in
         hk, slot = hour_key(start), start.minute // 10    # slot 0..5
-        t = num(o.findtext('TD'))
+        t = valid(num(o.findtext('TD')), -60, 65)
+        rh = valid(num(o.findtext('RH')), 0, 100)
+        ws = valid(num(o.findtext('WS')), 0, 100)
+        gust = valid(num(o.findtext('WSmax')), 0, 110)
         raw.setdefault(stn, {}).setdefault(hk, {})[str(slot)] = {
-            'r': float(rain), 't': t, 'f': apparent(t, num(o.findtext('RH')), num(o.findtext('WS')))}
+            'r': float(rain), 't': t, 'f': apparent(t, rh, ws), 'rh': rh, 'dew': dew(t, rh),
+            'low': valid(num(o.findtext('TDmin')), -60, 65),
+            'high': valid(num(o.findtext('TDmax')), -60, 65),
+            'wind': round(ws*3.6, 1) if ws is not None else None,
+            'gust': round(gust*3.6, 1) if gust is not None else None}
         touched.setdefault(stn, set()).add(hk)
     old = hour_key(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=48))
     for hrs in raw.values():
@@ -234,6 +261,13 @@ def load_stations():
     return st
 
 
+def recent_obs(cur, limit=72):
+    skip = max(0, len(cur['rain']) - limit)
+    t = dt.datetime.fromisoformat(cur['start']) + dt.timedelta(hours=skip)
+    return dict(start=hour_key(t), now=cur.get('now'),
+                **{k:cur[k][skip:] for k in ('rain','temp','feel') if k in cur})
+
+
 def gauges(stations, hours=48):
     """All gauges' recent rain in one small file, so the map needs one request instead of one per station.
     Station files index the UTC hour a total STARTED in; the map indexes by the local hour it ENDED in."""
@@ -245,6 +279,7 @@ def gauges(stations, hours=48):
         cur = load(f'{DATA}/public/obs/{s["id"]}.json', None)
         if not cur: continue
         t0 = dt.datetime.strptime(cur['start'], '%Y-%m-%dT%H').replace(tzinfo=dt.timezone.utc)
+        save(f'{DATA}/public/recent/{s["id"]}.json', recent_obs(cur))
         off = int((first - t0).total_seconds() // 3600)
         rain = cur.get('rain') or []
         vals = [rain[off + i] if 0 <= off + i < len(rain) else None for i in range(hours)]
@@ -467,7 +502,14 @@ def leads():
     print(f'leads: {len(out)} places from {len(runs)} runs')
 
 
+def history():
+    from local_history import update_ims
+    import agro
+    update_ims(DATA, load_stations().values(), rebuild=True)
+    agro.sync(DATA, full=True)
+
+
 if __name__ == '__main__':
     args = [a for a in sys.argv[2:] if a != '--replace']
     kw = {'replace': True} if '--replace' in sys.argv[2:] else {}
-    {'obs': obs, 'fc': fc, 'leads': leads, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*args, **kw)
+    {'obs': obs, 'history': history, 'fc': fc, 'leads': leads, 'backfill': backfill, 'import': import_dir}[sys.argv[1]](*args, **kw)

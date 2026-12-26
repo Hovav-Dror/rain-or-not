@@ -3,7 +3,7 @@
 Compare 5 global weather models (ECMWF, GFS, ICON, GEM, ARPEGE) for your activity window in Israel,
 check **in hindsight** which model was right and how early, and measure **who is most accurate when the models disagree**.
 
-Static site, no backend, no build step. All data comes live from [Open-Meteo](https://open-meteo.com/) (free, no API key).
+Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Scheduled collectors publish static files for radar, station observations and local history.
 
 ## Features
 
@@ -157,3 +157,46 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 `python3 test/radar-stability.py` and `node test/radar-stability.test.js` check radar direction, forecast spread and missing history.
 
 `node test/rain-bars.test.js` checks the legend, rain levels, tap, hover and keyboard interaction, and fallback without radar using Playwright. Set `CHANNEL=chrome` to use installed Chrome.
+
+## Local history and the next hour
+
+The existing obs job writes a 72-hour file per station in `public/recent/`. The
+forecast requests it first, with the full observation file as fallback. The radar
+request starts before the model requests. A low-risk interval requires at least
+15 minutes of consecutive estimates below 25%, with a radar frame no older than
+20 minutes. The estimates come from the existing spatial heuristic, not a
+calibrated forecast. No extra location is stored when skipping a GPS fix.
+
+The same job builds daily files in `public/history/` after 01:00 Israel time.
+It checks the [OVER archive](https://www.over.org.il/api) for the Ministry of
+Agriculture's daily series at 06, 10, 14, 18 and 22 local time until yesterday
+appears. A fresh installation tries the full CSV once a day until seeded.
+For a low-storage host, seed locally and transfer only the generated
+`agro*.json` files, including the completion marker in `public/history/`.
+After seeding the job fetches the most recent 500 rows, with at most ten
+extra pages to catch up after an outage. Overlap accounts for unstable order
+within a date. Larger gaps require an explicit rebuild. Each station stores
+one field list and dated values as day offsets, preserving nulls and gaps.
+Only changed series are rewritten. Stations missing coordinates are available
+by name and excluded from proximity ranking. To rebuild
+from the local IMS archive and refresh all available agricultural dates, run
+`python3 ims-collect.py history` from the server directory with the same IMS_DATA
+as the obs job. If the CSV fails, this explicit rebuild reads the public rows API
+one station at a time in pages of 500 sorted by observation date, with a 2.5-second
+pause between requests. The scheduled job stays limited to the recent page on CSV
+failure. Both modes need network access to OVER. Neither the ten-minute
+agricultural feed nor model estimates supply daily observations. A standalone
+copy needs the same origin's ims/ data directory for station features.
+
+IMS day boundaries use Asia/Jerusalem. Archived extrema use hourly samples.
+New complete days can use ten-minute highs and lows, relative humidity,
+wind, gusts and calculated dew point. Rain follows the hourly collector's
+coverage rules. The history view never interpolates missing days.
+
+The full-day stats view separately compares daily model totals to a nearby
+agricultural station on common days. The radar job integrates twelve five-minute
+rates at each station on the hour. Only complete 24-hour days enter its separate
+comparison. It retains three days of hourly integrals and 90 complete daily
+totals. No score changes the live forecast. Daily reports cannot test sub-hour
+timing. Run `python3 -B test/history.py`, `node test/history.test.js` and
+`node test/location.test.js` for the offline checks.

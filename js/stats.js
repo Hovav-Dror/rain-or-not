@@ -85,15 +85,16 @@
     const track = (i, p) => { p.then(() => { parts[i].done = true; draw(); }, () => { parts[i].done = true; draw(); }); return p; };
     draw();
     try {
-      const [prev, truthJ, gauge, imsL, gL] = await Promise.all([
+      const [prev, truthJ, gauge, imsL, gL, other] = await Promise.all([
         R.allSettled(ms.map((m, i) => [m.id, track(i, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 }))])),
         track(ms.length, R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 })),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null,
         R.ims.leads(loc),
-        R.google.leads(loc)
+        R.google.leads(loc),
+        from === 0 && to === 24 && truthId === 'ims_gauge' ? comparison(loc,start,end) : null
       ]);
       if (me !== runId) return;
-      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL };
+      const args = { loc, start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL, other };
       res = compute(args);
       res.args = args;
       res.errs = ms.filter(m => prev[m.id]._error).map(m => m.he + ': ' + prev[m.id]._error);
@@ -105,9 +106,45 @@
     }
   }
 
+  async function comparison(loc,start,end) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const get = async key => {
+      const r = await fetch('ims/history/' + key + '.json', { signal:controller.signal });
+      if (!r.ok) throw Error('station');
+      return r.json();
+    };
+    try {
+      const sites = await get('agro');
+      const s = R.historyView.candidates(sites,loc,'rain',start,end).find(x => x.km <= 15 && /^agro-[a-z0-9_-]+$/i.test(x.key));
+      if (!s) return null;
+      const [rows, radar] = await Promise.all([get(s.key), get('radar').catch(() => ({}))]);
+      return {s, rows:R.historyView.unpack(rows), radar};
+    } catch { return null; }
+    finally { clearTimeout(timer); }
+  }
+
+  function dailyAudit(other, days, ms, F, L) {
+    if (!other) return '';
+    const {rows,s,radar} = other;
+    const valid = days.map((d,i) => i).filter(i => Number.isFinite(rows[days[i]]?.rain));
+    const common = valid.filter(i => ms.every(m => Number.isFinite(F[m.id][L][i])));
+    const score = (indices, pred) => {
+      const errors = indices.map(i => pred(i) - rows[days[i]].rain);
+      const mean = arr => (arr.reduce((a,b) => a+b,0)/arr.length).toFixed(2);
+      return mean(errors.map(Math.abs)) + ' מ״מ · הטיה ' + mean(errors) + ' מ״מ';
+    };
+    if (!common.length) return '';
+    const rd = valid.filter(i => Number.isFinite(radar[days[i]]?.[s.key]));
+    return `<details><summary>בדיקה נוספת מול ${R.esc(s.he)} · ${common.length} ימים</summary>
+      <p>משרד החקלאות דרך גרסאות לעם · ${s.km.toFixed(1)} ק״מ. שגיאה מוחלטת ממוצעת בסכום היומי בימים משותפים. הטיה חיובית מציינת תחזית גבוהה מהמדידה. הבדיקה נפרדת מהדירוג השעתי.</p>
+      ${ms.map(m => '<div>'+R.esc(m.he)+' · '+score(common,i => F[m.id][L][i])+'</div>').join('')}
+      ${rd.length ? '<p>סכום תחזיות מכ״ם לשעה קדימה ב־'+rd.length+' ימים מלאים · '+score(rd,i => radar[days[i]][s.key])+'</p>' : ''}</details>`;
+  }
+
   function blank() { return { n: 0, hit: 0, miss: 0, fa: 0, cn: 0, contN: 0, contOK: 0, ntN: 0, ntOK: 0, aeSum: 0, aeN: 0, scSum: 0, scN: 0 }; }
 
-  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL }) {
+  function compute({ start, end, from, to, ms, prev, truthJ, truthId, winterOnly, gauge, imsL, gL, other }) {
     const thr = R.settings.threshold, mode = R.scoreMode();
     const days = R.dateRange(start, end).filter(d => !winterOnly || isWinter(d));
     const tSer = R.series(truthJ, 'precipitation', R.truthModel(truthId));
@@ -190,7 +227,7 @@
         s.bias = s.hit + s.miss ? (s.hit + s.fa) / (s.hit + s.miss) : null;
         s.sc = s.scN ? s.scSum / s.scN : null;
       });
-      byLead.push({ st, calib, calMs, pairs, cls, contested });
+      byLead.push({ audit: dailyAudit(other,days,ms,F,L), st, calib, calMs, pairs, cls, contested });
     }
     return { start, end, from, to, ms, days, T, byLead, truthId, thr, winterOnly, gaugeNote, mode,
       ext: EXT.map(x => ({ col: x.col, place: x.src.place, km: x.src.km, from: x.src.from, minL: x.col.id === 'ims' ? 1 : 0 })) };
@@ -300,6 +337,7 @@
     out.innerHTML = `
       ${res.errs.length ? `<p class="note">חלק מהמודלים לא החזירו נתונים: ${R.esc(res.errs.join(' · '))}</p>` : ''}
       ${res.gaugeNote ? `<p class="muted small">${R.esc(res.gaugeNote)}</p>` : ''}
+      ${B.audit}
       <div class="finding card">
         <p class="muted small">${R.esc(R.state.loc.name)} · <span dir="ltr" class="nw">${R.ddmm(res.start)}.${res.start.slice(0, 4)}–${R.ddmm(res.end)}.${res.end.slice(0, 4)}</span>${res.winterOnly ? ' · רק חודשי החורף (אוקטובר–אפריל)' : ''} · שעות ${R.range(res.from, res.to)} · סף ${thr} מ״מ · תחזית ${R.esc(R.leadLabel(lead))}</p>
         <h3>${winner ? (c.split < SMALL

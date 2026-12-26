@@ -1,0 +1,46 @@
+const assert = require('node:assert/strict');
+global.window = {};
+global.document = { addEventListener() {} };
+require('../js/core.js');
+require('../js/history.js');
+require('../js/forecast.js');
+const R = window.R;
+const { insights, candidates, show } = R.historyView;
+const loc = R.state.loc = { lat:32, lon:35, name:'בדיקה' };
+const st = { ...loc, he:'תחנה', fields:{lo:'2026-12-20',hi:'2026-12-20',rain:'2026-12-20'}, first:'2026-12-01',last:'2026-12-20',key:'ims-54' };
+assert.deepEqual(candidates([{...st,lat:null,lon:null}],loc,'rain',st.first,st.last),[]);
+assert.deepEqual(R.historyView.unpack({start:'2024-02-28',keys:['rain','lo'],values:[[0,0,null],[2,null,-3]]}),
+  {'2024-02-28':{rain:0},'2024-03-01':{lo:-3}});
+const stale = {...st,fields:{rain:'2026-12-02'}};
+const sites = [stale,{...st,lat:32.02}];
+assert.equal(candidates(sites,loc,'rain',st.first,st.last)[0].lat,32.02);
+assert.equal(candidates(sites,loc,'humidity',st.first,st.last).length,0);
+const rows = {'2026-12-20':{hi:22,lo:3,rain:0},'2026-12-19':{hi:20,lo:4,rain:4}};
+assert.match(insights(rows,st.last).join(),/19.12.2026/);
+assert.doesNotMatch(insights(rows,st.last).join(),/מתחילת החודש/);
+const nodes = {};
+R.$ = id => nodes[id] ||= { querySelector:()=>({addEventListener(){}}) };
+const calls = [];
+R.todayStr = () => '2026-12-21';
+global.fetch = async url => {
+  calls.push(url);
+  return {ok:true,json:async()=>url.endsWith('/ims.json')?[st]:url.endsWith('/agro.json')?[]:rows};
+};
+(async () => {
+  await show(false);
+  assert.equal(calls.length,0);
+  await show(true);
+  assert.equal(calls.length,3);
+  const output = () => R.$('#hist-result').innerHTML;
+  assert.match(output(),/2 מתוך 30/);
+  assert.match(output(),/<svg/);
+  R.$('#tab-history').onchange({target:{id:'hist-metric',value:'rain'}});
+  assert.match(output(),/4 מ״מ<\/bdi> בימים שנמדדו בלבד/);
+  assert.equal(calls.length,3);
+  const rd = { time:'2026-12-21T08:00', chance:[1,1,1,0,0,0,0,1,1,1,1,1], step:5, past:[1] };
+  R.radar.utc = () => Date.now() - 3*60000;
+  assert.match(R.forecast.departure(rd),/08:20 עד 08:35/);
+  R.radar.utc = () => Date.now() - 21*60000;
+  assert.equal(R.forecast.departure(rd),'');
+  console.log('History, station ranking, on-demand loading and rain windows passed');
+})().catch(e => {console.error(e);process.exitCode=1;});

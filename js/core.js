@@ -189,7 +189,7 @@ window.R = window.R || {};
   R.isWet = v => v != null && v >= R.settings.threshold;
 
   /* ---------- network ---------- */
-  const mem = new Map();
+  const mem = new Map(), contexts = new Map();
   /* Open-Meteo rate-limits bursts (HTTP 429), so cap parallel requests and retry transient failures. */
   const MAX_PARALLEL = 4, RETRIES = 3;
   let active = 0;
@@ -211,8 +211,9 @@ window.R = window.R || {};
       return { retry: transient, wait, err };
     } finally { release(); }
   }
-  R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false } = {}) {
-    const hit = mem.get(url);
+  R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false, context = false } = {}) {
+    const cache = context ? contexts : mem;
+    const hit = cache.get(url);
     if (!force && hit && Date.now() - hit.t < ttl) return hit.p;
     const p = (async () => {
       for (let i = 0; ; i++) {
@@ -222,8 +223,10 @@ window.R = window.R || {};
         await sleep(Math.min(10e3, r.wait * 1e3 || 1000 * 2 ** i) + Math.random() * 300);
       }
     })();
-    mem.set(url, { t: Date.now(), p });
-    p.catch(() => mem.delete(url));
+    // Keep recent place switches cheap without retaining UV series for every visited point.
+    if (!hit && cache.size >= (context ? 4 : 64)) cache.delete(cache.keys().next().value);
+    cache.set(url, { t: Date.now(), p });
+    p.catch(() => { if (cache.get(url)?.p === p) cache.delete(url); });
     return p;
   };
   const q = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
@@ -252,12 +255,13 @@ window.R = window.R || {};
   R.localToUTC = (date, h) => { const k = utcHourEnding(date, h); return k ? new Date(Date.parse(k + ':00:00Z') + 36e5) : null; };
   R.ims = {
     /** Nearest IMS rain gauge within GAUGE_KM, with an hourly series in the site's convention, or null. */
-    async gauge(loc) {
+    async gauge(loc, recent = false) {
       try {
         const st = await R.fetchJSON(IMS_BASE + 'stations.json', { ttl: 36e5 });
         const n = nearest(st.filter(s => !s.irregular && !s.norain), loc);
         if (!n || n.km > GAUGE_KM) return null;
-        const j = await R.fetchJSON(IMS_BASE + 'obs/' + n.s.id + '.json', { ttl: 10 * 60e3 });
+        const file = kind => R.fetchJSON(IMS_BASE + kind + '/' + n.s.id + '.json', { ttl: 10 * 60e3 });
+        const j = await (recent ? file('recent').catch(() => file('obs')) : file('obs'));
         const t0 = Date.parse(j.start + ':00:00Z');
         // Rain is the hour's total, so the hour h..h+1 is the one ending at h+1; temperature is read at h.
         // Values below min are IMS error codes (-9999) kept by older collector runs. Rain can't be negative,
@@ -469,8 +473,8 @@ window.R = window.R || {};
   R.GOOGLE_COL = { id: 'google', he: 'גוגל', code: 'Google', color: '#a3e635', ext: true };
 
   R.api = {
-    forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation,temperature_2m,apparent_temperature', models: model, forecast_days: 16 }),
-    context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_gusts_10m,cloud_cover,weather_code,is_day', forecast_days: 16 }),
+    forecast: (loc, model) => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'precipitation,temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m', wind_speed_unit: 'ms', models: model, forecast_days: 16 }),
+    context: loc => 'https://api.open-meteo.com/v1/forecast?' + q({ ...ll(loc), hourly: 'temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code,is_day,uv_index', daily: 'uv_index_max', forecast_days: 16 }),
     ensemble: (loc, model) => 'https://ensemble-api.open-meteo.com/v1/ensemble?' + q({ ...ll(loc), hourly: 'precipitation', models: model, forecast_days: 16 }),
     previous: (loc, model, start, end, maxLead, vars = ['precipitation']) => 'https://previous-runs-api.open-meteo.com/v1/forecast?' + q({
       ...ll(loc), models: model, start_date: start, end_date: end,
@@ -485,9 +489,9 @@ window.R = window.R || {};
   /* ---------- response parsing ---------- */
   /** Returns a lookup {get(date,h)} for one hourly variable. Handles both plain and model-suffixed keys.
    *  get(date, h) is always about the hour h..h+1. Open-Meteo stamps precipitation (amounts, ensemble
-   *  members, previous runs, probability) and wind gusts (the hour's maximum) at the end of the hour they
+   *  members, previous runs, probability), UV (hourly mean) and wind gusts (hourly maximum) at the end of the hour they
    *  cover, so for those it reads the key h+1; instant values such as temperature are read at h. */
-  R.HOUR_ENDING = v => /^(precipitation|wind_gusts)/.test(v);
+  R.HOUR_ENDING = v => /^(precipitation|wind_gusts|uv_index$)/.test(v);
   R.series = function (json, v, model) {
     if (!json || !json.hourly) return null;
     const H = json.hourly;
@@ -530,7 +534,7 @@ window.R = window.R || {};
   R.locKey = loc => loc.lat.toFixed(2) + ',' + loc.lon.toFixed(2);
   const listeners = [];
   R.onLoc = fn => listeners.push(fn);
-  R.setLoc = loc => { R.state.loc = loc; store.set('loc', loc); listeners.forEach(fn => fn(loc)); };
+  R.setLoc = (loc, force = false) => { R.state.loc = loc; store.set('loc', loc); listeners.forEach(fn => fn(loc, force)); };
 
   /* ---------- small UI helpers ---------- */
   R.$ = (s, el = document) => el.querySelector(s);

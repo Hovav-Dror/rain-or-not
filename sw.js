@@ -17,6 +17,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/version.json')) return;   // update check: always the network, never stored
+  if (url.pathname.includes('/ims/history/')) return; // avoid keeping every station in Cache Storage
   const key = req.mode === 'navigate' ? new URL('./', self.location).href : url.origin + url.pathname;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);

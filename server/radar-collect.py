@@ -421,7 +421,12 @@ def run():
     try:
         archive_trial(out)
     except Exception as e:
-        print('trial archive failed', repr(e), file=sys.stderr)
+        print('trial failed', repr(e), file=sys.stderr)
+    try:
+        from local_history import radar_hour
+        radar_hour(DATA, last, fc, BOX)
+    except Exception as e:
+        print('station radar failed', repr(e), file=sys.stderr)
     print(f'radar {local_time(last)}: {len(frames)} frames, {len(past)} past, motion {mot}')
 
 

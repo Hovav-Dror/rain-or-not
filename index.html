@@ -43,13 +43,15 @@
 <nav class="tabs" role="tablist" aria-label="מצבים">
   <button role="tab" data-tab="forecast" class="on">תחזית</button>
   <button role="tab" data-tab="map">מפה</button>
+  <button role="tab" data-tab="history">היסטוריה</button>
   <button role="tab" data-tab="accuracy">דיוק</button>
-  <button role="tab" data-tab="about">איך זה עובד</button>
+  <button role="tab" data-tab="about" aria-label="איך זה עובד">מידע</button>
 </nav>
 
 <main class="wrap">
   <section class="card" id="loc-card">
     <div id="loc-mini" class="loc-mini"><span>📍 <span id="loc-mini-t"></span></span><button type="button" id="loc-edit" class="btn ghost sm" aria-expanded="false" aria-controls="loc-card">שינוי מקום והגדרות</button></div>
+    <button id="skip-location" class="btn ghost sm" type="button" hidden></button>
     <div class="loc-row lf">
       <div class="search">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -92,10 +94,65 @@
       <button type="button" id="add-win" class="addwin">+ הוספת חלון פעילות</button>
     </section>
     <div id="fc-out"></div>
-    <p class="muted small">הנתונים נשאבים בזמן אמת משירות Open-Meteo. עוצמת הגשם לשעה: טפטוף עד 0.3 מ״מ, גשם קל עד 1.5, גשם עד 5, ומעל זה גשם חזק. הסימן – פירושו שאין נתון לאותו מודל בשעה הזו (טווח המודל קצר יותר). ★ מסמן את המודל שהיה הכי מדויק במיקום הזה בלשונית ״דיוק״. התחזית להמחשה בלבד.</p>
+    <section class="card forecast-key" aria-labelledby="key-title">
+      <h2 id="key-title">איך לקרוא את התחזית?</h2>
+      <details>
+        <summary><span aria-hidden="true">🌧️</span>עוצמת הגשם</summary>
+        <p>כמות הגשם במ״מ בשעה, לפני עיגול. כל שורה מציינת את הסף שממנו מתחילה הדרגה.</p>
+        <dl>
+          <div><dt dir="ltr">0</dt><dd>יבש</dd></div>
+          <div><dt dir="ltr">0.05</dt><dd>טפטוף</dd></div>
+          <div><dt dir="ltr">0.3</dt><dd>גשם קל</dd></div>
+          <div><dt dir="ltr">1.5</dt><dd>גשם</dd></div>
+          <div><dt dir="ltr">5</dt><dd>גשם חזק</dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary><span aria-hidden="true">☀️</span>קרינת שמש (UV)</summary>
+        <p>בכרטיס היום מופיע שיא הקרינה הצפוי היום. בטבלה מופיע המדד הממוצע בכל שעה. מקף מציין נתון חסר, ואפס הוא ערך תקין.</p>
+        <dl>
+          <div class="uv-low"><dt dir="ltr">0–2</dt><dd>נמוכה</dd></div>
+          <div class="uv-moderate"><dt dir="ltr">3–5</dt><dd>בינונית</dd></div>
+          <div class="uv-high"><dt dir="ltr">6–7</dt><dd>גבוהה</dd></div>
+          <div class="uv-very-high"><dt dir="ltr">8–10</dt><dd>גבוהה מאוד</dd></div>
+          <div class="uv-extreme"><dt dir="ltr">11+</dt><dd>קיצונית</dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary><span aria-hidden="true">💨</span>רוח ומשבים</summary>
+        <p>לדוגמה, <bdi dir="ltr">12 (27)</bdi> מציין רוח של 12 קמ״ש בתחילת השעה ומשבים קצרים של עד 27 קמ״ש במהלכה. כך מרגישות בקירוב מהירויות רוח שונות בקמ״ש.</p>
+        <dl>
+          <div><dt dir="ltr">0–5</dt><dd>כמעט אין רוח</dd></div>
+          <div><dt dir="ltr">6–11</dt><dd>רוח קלה מורגשת בפנים</dd></div>
+          <div><dt dir="ltr">12–19</dt><dd>עלים וענפים דקים נעים</dd></div>
+          <div><dt dir="ltr">20–28</dt><dd>אבק וניירות מתעופפים</dd></div>
+          <div><dt dir="ltr">29–38</dt><dd>עצים קטנים מתנועעים</dd></div>
+          <div><dt dir="ltr">39–49</dt><dd>קשה להחזיק מטרייה</dd></div>
+          <div><dt dir="ltr">50+</dt><dd>הרוח עלולה להקשות על ההליכה</dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary><span aria-hidden="true">🌫️</span>איכות האוויר</summary>
+        <p>המדד האמריקאי (US AQI) עולה ככל שזיהום האוויר גובר. זו תחזית אזורית. למדידות מקומיות אפשר לעיין ב<a href="https://air.sviva.gov.il/" target="_blank" rel="noopener">מפת תחנות הניטור בישראל</a>.</p>
+        <dl>
+          <div class="air-good"><dt dir="ltr">0–50</dt><dd>טובה</dd></div>
+          <div class="air-moderate"><dt dir="ltr">51–100</dt><dd>בינונית</dd></div>
+          <div class="air-sensitive"><dt dir="ltr">101–150</dt><dd>לא בריאה לקבוצות רגישות</dd></div>
+          <div class="air-poor"><dt dir="ltr">151–200</dt><dd>לא בריאה</dd></div>
+          <div class="air-very-poor"><dt dir="ltr">201–300</dt><dd>לא בריאה מאוד</dd></div>
+          <div class="air-hazard"><dt dir="ltr">301+</dt><dd>מסוכנת</dd></div>
+        </dl>
+      </details>
+      <details>
+        <summary><span aria-hidden="true">ℹ️</span>מקורות הנתונים ודיוק המודלים</summary>
+        <p>תחזיות מזג האוויר מגיעות ממודלים שונים דרך Open-Meteo. תחזית איכות האוויר מבוססת על נתוני CAMS דרך Open-Meteo.</p>
+        <p>מקף (–) מציין שאין נתון לשעה הזו, למשל כשהמודל אינו חוזה כל כך רחוק. כוכב (★) מסמן את המודל המדויק ביותר למיקום שנבחר לפי לשונית ״דיוק״. התחזית להמחשה בלבד.</p>
+      </details>
+    </section>
   </div>
 
   <!-- BACKTEST -->
+  <section id="tab-history" class="card" role="tabpanel" hidden></section>
   <div id="tab-map" role="tabpanel" hidden>
     <section class="card">
       <h2>גשם בכל הארץ, לפי מודל</h2>
@@ -173,6 +230,11 @@
       <p>בנוסף מוצגת <b>הסתברות אנסמבל</b>: כל מרכז חיזוי מריץ את המודל עשרות פעמים עם תנאי התחלה מעט שונים. אחוז הריצות שצופות גשם בחלון הוא מדד טוב לאי הוודאות — טוב יותר מתחזית בודדת.</p>
       <p>כשיורד גשם בשעות שבחרתם, האתר מחפש באותו יום שעות באותו אורך שבהן פחות מודלים צופים גשם, ומציע להעביר את החלון לשם. מי שחוזר לאתר רואה בכל מודל חץ ▲▼: כמה התחזית שלו עלתה או ירדה מאז הפעם הקודמת שראה את החלון, לפני 3 עד 30 שעות. ההשוואה נשמרת רק בדפדפן.</p>
       <p><b>התראות:</b> הכפתור ״התראה אם התחזית משתנה״ שומר את החלון. כשהתחזית עוברת בין ״יבש״, ״כנראה יבש״, ״לא ודאי״, ״כנראה גשם״ ו״גשם״, מגיעה התראה. באפליקציה מותקנת באנדרואיד הבדיקה רצה גם ברקע, כמה פעמים ביום. בשאר המכשירים, ובהם אייפון, הבדיקה רצה כשפותחים את האתר.</p>
+      <h3>מתי לצאת?</h3>
+      <p>כשיש גשם בסביבה, אנחנו מחפשים לפחות 15 דקות רצופות שבהן הערכת הסיכוי לגשם נמוכה מ־25% בכל צעד של חמש דקות. ההערכה מבוססת על תנועת הגשם במכ״ם. עננים חדשים ושינויי כיוון עלולים לשנות אותה. כשזמן המדידה ישן מ־20 דקות לא מוצע חלון יציאה.</p>
+      <h3>היסטוריה לפי מקום</h3>
+      <p>המדידות מגיעות מהשירות המטאורולוגי ומ<a href="https://meteo.moag.gov.il/DailySummaryScreen">משרד החקלאות</a> דרך <a href="https://www.over.org.il/api">גרסאות לעם</a>. לכל מדד נבחרת תחנה בטווח 25 ק״מ לפי קרבה וזמינות הנתונים. אפשר לבחור תחנה ידנית. המדידות הן בתחנה עצמה. שיאי הטמפרטורה בארכיון השעתי עשויים להחמיץ שינויים בין שעות.</p>
+      <p>יום גשם הוא יום עם 0.1 מ״מ לפחות. נקודת הטל מחושבת מטמפרטורה ולחות. קרינת השמש המצטברת מתארת אנרגיה למ״ר ואינה מדד UV. ההשוואות לשנים קודמות מבוססות על הימים הזמינים באותה תחנה.</p>
       <h3>מפה</h3>
       <p>מפת הגשם מציגה את חמשת המודלים זה לצד זה לאותן שעות, ל-6 שעות, ליממה או ל-3 ימים. המפה האחרונה סופרת בכל מקום כמה מודלים צופים לפחות 1 מ״מ: כחול כהה פירושו שכולם מסכימים. בטלפון מוצגת כברירת מחדל מפה אחת גדולה, של החציון: בכל נקודה הכמות האמצעית מבין חמשת המודלים. כפתורים מעל המפה מחליפים למודל אחר, למפת ההסכמה או לכל המפות יחד, והאתר זוכר את הבחירה. השרת של האתר מושך רשת של 153 נקודות, כל 25 ק״מ בערך, מכל מודל פעם בשלוש שעות. לכן המפה נטענת מהר ולא מעמיסה, אבל גם לא מראה מקלחות מקומיות.</p>
       <h3>דיוק: מה חזו לפני כן?</h3>
@@ -228,11 +290,13 @@
 <script src="js/places.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/watch.js"></script>
+<script async src="js/air.js"></script>
 <script src="js/forecast.js"></script>
 <script src="js/leaflet.js"></script>
 <script src="js/map.js"></script>
 <script src="js/backtest.js"></script>
 <script src="js/stats.js"></script>
+<script src="js/history.js"></script>
 <script src="js/app.js"></script>
 <script src="/AppUsage1/static/tracker.js" data-app="Weather" data-endpoint="/AppUsage1/api/track" defer></script>
 </body>

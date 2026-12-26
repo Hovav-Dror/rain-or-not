@@ -1,7 +1,7 @@
 /* App shell: tabs, settings, shareable URL. */
 (function (R) {
   'use strict';
-  const TABS = ['forecast', 'map', 'accuracy', 'about'];
+  const TABS = ['forecast', 'map', 'history', 'accuracy', 'about'];
   // Before the redesign "backtest" and "stats" were tabs of their own; old links and buttons still use them.
   const ACC = { backtest: 'bt', stats: 'st' };
   let accView = 'bt';
@@ -27,10 +27,10 @@
   /** Query string for the current view. The address bar leaves out the home place, so a bookmark or
    *  autocompleted address keeps opening at home; the share link (full=true) always names the place. */
   R.viewQuery = function (full) {
-    const l = R.state.loc, home = R.store.get('home', null);
+    const l = full ? R.fixedPlace(R.state.loc) : R.state.loc, home = R.homeLoc();
     const p = new URLSearchParams();
     p.set('tab', R.currentTab === 'accuracy' ? (accView === 'st' ? 'stats' : 'backtest') : R.currentTab);
-    if (full || !home || R.locKey(home) !== R.locKey(l)) {
+    if (full || (!l.live && (!home || home.live || R.locKey(home) !== R.locKey(l)))) {
       p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
       if (l.region) p.set('region', l.region);
     }
@@ -53,6 +53,7 @@
     });
     R.$('#loc-card').hidden = tab === 'about';
     if (tab === 'forecast') R.forecast.show();
+    R.historyView.show(tab === 'history');
     if (tab === 'map') R.map.show();
     R.syncURL();
   };
@@ -132,9 +133,10 @@
   document.addEventListener('DOMContentLoaded', () => {
     const u = readURL();
     // A link that names a place wins (shared links); otherwise the saved home place; otherwise the last place used.
-    const home = R.store.get('home', null);
-    if (u.loc) R.state.loc = u.loc;
+    const home = R.homeLoc();
+    if (u.loc) R.state.loc = R.fixedPlace(u.loc);
     else if (home && isFinite(home.lat) && isFinite(home.lon)) R.state.loc = home;
+    else R.state.loc = R.savedPlace(R.state.loc);
     R.initPlaces();
     initSettings();
     R.forecast.init(u.windows, u.day);
@@ -144,6 +146,7 @@
     R.map.init();
     R.$$('[data-tab]').forEach(b => b.addEventListener('click', () => R.go(b.dataset.tab)));
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
+    if (R.state.loc.live) R.locate();
     R.go(u.tab || 'forecast');
     R.onLoc(() => R.syncURL());
     // Returning visitors get a short header (and a folded place card, see places.js).

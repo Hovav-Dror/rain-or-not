@@ -69,7 +69,7 @@
         try {
           const j = await R.fetchJSON(R.api.geocode(v), { ttl: 864e5 });
           if (my !== seq) return;
-          const extra = (j.results || []).map(r => ({ name: r.name, region: r.admin1 || r.admin2 || '', lat: r.latitude, lon: r.longitude }))
+          const extra = (j.results || []).map(r => ({ name: r.name, region: r.admin1 || r.admin2 || '', lat: r.latitude, lon: r.longitude, elevation: r.elevation }))
             .filter(r => !results.some(p => Math.abs(p.lat - r.lat) < 0.02 && Math.abs(p.lon - r.lon) < 0.02));
           results = results.concat(extra).slice(0, 10);
           if (active < 0 && results.length) active = 0;
@@ -90,16 +90,24 @@
   };
 
   /* ---------- favourites, home place and "my location" (saved in this browser only) ---------- */
-  const same = (a, b) => !!a && !!b && R.locKey(a) === R.locKey(b);
-  const plain = l => ({ name: l.name, region: l.region || '', lat: +l.lat, lon: +l.lon });
-  R.favs = () => R.store.get('favs', []);
-  R.homeLoc = () => R.store.get('home', null);
+  // Legacy home/last-place records used the display name as the only live-mode marker.
+  R.savedPlace = l => l && (l.live || l.name === 'המיקום שלי') ? { ...l, live: true } : l;
+  R.fixedPlace = l => l.live || l.name === 'המיקום שלי'
+    ? { name: l.region || 'מקום שמור', region: '', lat: l.lat, lon: l.lon } : l;
+  const same = (a, b) => !!a && !!b && (a.live || b.live ? !!a.live && !!b.live : R.locKey(a) === R.locKey(b));
+  const plain = l => l.live ? { name: 'המיקום שלי', live: true, lat: l.lat, lon: l.lon, region: l.region || '' }
+    : { name: l.name, region: l.region || '', lat: +l.lat, lon: +l.lon, elevation: l.elevation };
+  R.favs = () => R.store.get('favs', []).map(R.savedPlace);
+  R.homeLoc = () => R.savedPlace(R.store.get('home', null));
 
   function initFavs() {
     const favBtn = R.$('#fav-btn'), homeBtn = R.$('#home-btn'), geoBtn = R.$('#geo-btn'), box = R.$('#loc-favs');
     const draw = () => {
       const cur = R.state.loc, favs = R.favs(), home = R.homeLoc();
       const isFav = favs.some(f => same(f, cur)), isHome = same(home, cur);
+      const live = !!cur.live && !cur.stale;
+      geoBtn.classList.toggle('on', live);
+      geoBtn.setAttribute('aria-pressed', live);
       favBtn.textContent = isFav ? '★ במועדפים' : '☆ הוספה למועדפים';
       favBtn.setAttribute('aria-pressed', isFav);
       favBtn.classList.toggle('on', isFav);
@@ -108,7 +116,7 @@
       homeBtn.setAttribute('aria-pressed', isHome);
       box.hidden = !favs.length;
       box.innerHTML = favs.length ? '<span class="muted small">מועדפים:</span>' + favs.map((f, i) =>
-        `<button type="button" class="chip${same(f, cur) ? ' on' : ''}" data-fav="${i}">${same(f, home) ? '🏠 ' : ''}${R.esc(f.name)}</button>`).join('') : '';
+        `<button type="button" class="chip${same(f, cur) && !cur.stale && !R.locating ? ' on' : ''}" data-fav="${i}">${same(f, home) ? '🏠 ' : ''}${R.esc(f.name)}</button>`).join('') : '';
     };
     favBtn.addEventListener('click', () => {
       const cur = R.state.loc, favs = R.favs();
@@ -123,7 +131,7 @@
     homeBtn.addEventListener('click', () => {
       const cur = R.state.loc;
       if (same(R.homeLoc(), cur)) { R.store.set('home', null); R.toast('המקום כבר לא נפתח אוטומטית'); draw(); R.syncURL(); return; }
-      R.store.set('home', plain(cur));
+      R.store.set('home', cur.live ? cur : plain(cur));
       const favs = R.favs();
       if (!favs.some(f => same(f, cur))) { favs.unshift(plain(cur)); R.store.set('favs', favs); }
       R.toast(cur.name + ' ייפתח בכל כניסה לאתר');
@@ -131,24 +139,74 @@
     });
     box.addEventListener('click', e => {
       const b = e.target.closest('[data-fav]'); if (!b) return;
-      const f = R.favs()[+b.dataset.fav]; if (f) R.setLoc(plain(f));
+      const f = R.favs()[+b.dataset.fav]; if (f?.live) locate();
+      else if (f) R.setLoc(plain(f));
     });
-    geoBtn.addEventListener('click', () => {
-      if (!navigator.geolocation) { R.toast('הדפדפן לא תומך באיתור מיקום'); return; }
-      geoBtn.disabled = true; geoBtn.textContent = '📍 מאתר…';
-      const done = () => { geoBtn.disabled = false; geoBtn.textContent = '📍 המיקום שלי'; };
-      navigator.geolocation.getCurrentPosition(p => {
-        done();
-        // Rounded to ~1 km: finer than any model grid, and keeps shared links from revealing an exact address.
-        const lat = Math.round(p.coords.latitude * 100) / 100, lon = Math.round(p.coords.longitude * 100) / 100;
-        const near = R.PLACES.map(pl => ({ pl, d: Math.hypot(pl.lat - lat, (pl.lon - lon) * 0.85) })).sort((a, b) => a.d - b.d)[0];
-        R.setLoc({ name: 'המיקום שלי', region: near && near.d < 0.06 ? 'ליד ' + near.pl.name : '', lat, lon });
-      }, err => {
-        done();
-        R.toast(err.code === 1 ? 'אין הרשאה למיקום. אפשר לחפש יישוב בתיבת החיפוש.' : 'לא התקבל מיקום. אפשר לחפש יישוב בתיבת החיפוש.');
-      }, { timeout: 12000, maximumAge: 10 * 60e3 });
+    const skip = R.$('#skip-location');
+    let request = 0, timer;
+    skip.addEventListener('click', () => {
+      if (!R.locating) return;
+      const l = R.state.loc;
+      R.setLoc(l.live ? { ...l, stale: true, name: 'מיקום אחרון' } : l);
     });
-    R.onLoc(draw);
+    function reset() {
+      request++;
+      skip.hidden = true;
+      clearTimeout(timer);
+      R.locating = false;
+      geoBtn.disabled = false;
+      geoBtn.textContent = '📍 המיקום שלי';
+    }
+    R.onLoc(() => { reset(); draw(); });
+
+    function locate(force = false) {
+      if (R.locating) return;
+      const id = ++request, previous = R.state.loc;
+      R.locating = true;
+      skip.hidden = false;
+      skip.textContent = 'בלי להמתין · ' + (previous.live ? 'מיקום אחרון ' + (previous.region || '') : previous.name);
+      box.querySelectorAll('.on').forEach(b => b.classList.remove('on'));
+      geoBtn.disabled = true;
+      geoBtn.textContent = '📍 מאתר…';
+      geoBtn.setAttribute('aria-pressed', 'false');
+      geoBtn.classList.remove('on');
+      R.$('#loc-mini-t').textContent = 'מאתר מיקום עדכני…';
+      R.forecast.waitForLocation();
+      const fail = err => {
+        if (id !== request) return;
+        const fallback = previous.live ? { ...previous, name: 'מיקום אחרון', stale: true } : previous;
+        R.setLoc(fallback, force);
+        if (!fallback.live) R.$('#loc-mini-t').prepend('מיקום חלופי · ');
+        R.toast(err?.code === 1 ? 'אין הרשאה למיקום. מוצג המקום הקודם.' : 'לא התקבל מיקום עדכני. מוצג המקום הקודם.');
+      };
+      if (!navigator.geolocation) return fail();
+      timer = setTimeout(fail, 13000);
+      try {
+        navigator.geolocation.getCurrentPosition(p => {
+          if (id !== request) return;
+          const { latitude, longitude } = p.coords;
+          if (!Number.isFinite(p.timestamp) || Math.abs(Date.now() - p.timestamp) > 60000 ||
+              !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+              Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return fail();
+          // Keep only rounded coordinates, also for links and the last known location.
+          const lat = Math.round(latitude * 100) / 100, lon = Math.round(longitude * 100) / 100;
+          const near = R.PLACES.map(pl => ({ pl, d: R.distKm(pl, { lat, lon }) })).sort((a, b) => a.d - b.d)[0];
+          const loc = { name: 'המיקום שלי', region: near && near.d < 7 ? 'ליד ' + near.pl.name : '', lat, lon, live: true };
+          if (R.homeLoc()?.live) R.store.set('home', loc);
+          R.setLoc(loc, force);
+        }, fail, { timeout: 12000, maximumAge: 0 });
+      } catch (e) { fail(e); }
+    }
+    R.locate = locate;
+    geoBtn.addEventListener('click', () => locate());
+    const resume = () => {
+      if (document.visibilityState === 'visible' && R.state.loc.live) locate();
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && R.locating && R.state.loc.live) reset();
+      else resume();
+    });
+    window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
     draw();
   }
 })(window.R);
