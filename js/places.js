@@ -29,15 +29,14 @@
     };
     showCur();
     R.onLoc(showCur);
-    /* The place card folds to one line once the user knows the site (second visit on), so on a phone the
-     * forecast is near the top. First visit: open, so the search is the first thing seen. */
+    // On phones keep the first forecast close to the day buttons.
     const card = R.$('#loc-card'), edit = R.$('#loc-edit');
     const fold = c => {
       card.classList.toggle('collapsed', c);
       edit.setAttribute('aria-expanded', String(!c));
       edit.textContent = c ? 'שינוי מקום והגדרות' : 'סגירה';
     };
-    fold(!!R.store.get('seen', false));
+    fold(!!R.store.get('seen', false) || !!window.matchMedia?.('(max-width:700px)').matches);
     edit.addEventListener('click', () => {
       const open = card.classList.contains('collapsed');
       fold(!open);

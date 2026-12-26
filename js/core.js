@@ -159,9 +159,9 @@ window.R = window.R || {};
     if (p != null && p >= 30) return 'showers';
     return cloud == null ? (p == null ? null : 'clear') : cloud < 25 ? 'clear' : cloud < 70 ? 'partly' : 'cloudy';
   };
-  R.WX_HE = { clear: 'בהיר', partly: 'מעונן חלקית', cloudy: 'מעונן', showers: 'ייתכן גשם', drizzle: 'טפטוף', rain: 'גשם', heavy: 'גשם חזק', thunder: 'סופת רעמים' };
+  R.WX_HE = { possible: 'כנראה יבש, גשם אפשרי', clear: 'בהיר', partly: 'מעונן חלקית', cloudy: 'מעונן', showers: 'ייתכן גשם', drizzle: 'טפטוף', rain: 'גשם', heavy: 'גשם חזק', thunder: 'סופת רעמים' };
   R.wxIcon = (o, size = 24) => {
-    const k = R.wxKind(o); if (!k) return '';
+    const k = o.possible ? 'possible' : R.wxKind(o); if (!k) return '';
     const night = !!o.night;
     const sun = night
       ? '<path d="M15.5 3.5a6.5 6.5 0 1 0 5 10.6A7.5 7.5 0 0 1 15.5 3.5z" fill="#cbd5e1"/>'
@@ -172,6 +172,7 @@ window.R = window.R || {};
     const cloud = (fill, y = 0) => `<path transform="translate(0 ${y})" d="M7 19h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6 1.2A3.4 3.4 0 0 0 7 19z" fill="${fill}"/>`;
     const drops = n => [[9, 20.5], [13, 21.5], [17, 20.5]].slice(0, n).map(([x, y]) => `<path d="M${x} ${y}l-1 2.2" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round"/>`).join('');
     const body = {
+      possible: cloud('#a4b4ca', -3) + '<path d="M12 16Q6.5 23 12 23Q17.5 23 12 16Z" fill="none" stroke="#bfeaff" stroke-width="1.5"/>',
       clear: sun,
       partly: sunSmall + cloud('#cbd5e1', 1),
       cloudy: cloud('#94a3b8', 1),

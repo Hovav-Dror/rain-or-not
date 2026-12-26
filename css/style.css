@@ -618,3 +618,62 @@ svg.wx{display:block;flex:none}
 #tab-history summary{cursor:pointer;padding:10px 0}
 .hist-axis{padding:4px 0;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
 @media(max-width:520px){.tabs{padding:6px 3px;gap:0;justify-content:space-evenly}.tabs button{padding:9px 4px;font-size:clamp(12px,3.75vw,15px)}}
+
+/* Forecast overview: one chart above the fold, full source data in the disclosures. */
+.forecast-fold{border-top:1px solid var(--line);padding-inline:16px;font-size:14px}
+.forecast-fold[open]{padding-bottom:12px}
+.forecast-fold>summary{display:flex;align-items:center;justify-content:space-between;min-height:46px;cursor:pointer;list-style:none;font-weight:500}
+.forecast-fold>summary::-webkit-details-marker{display:none}
+.forecast-fold>summary:after{content:'⌄';color:var(--mute)}
+.forecast-fold[open]>summary:after{transform:rotate(180deg)}
+.vote-note{padding:8px 16px;background:var(--panel2);font-size:14px}
+.outlook{color:#b9ddff;font-size:15px;font-weight:600;margin-top:5px}
+.radar-caption,.current-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.radar-caption{font-size:13px;font-weight:600}
+.radar-caption small,.current-line small{margin-inline-start:auto;color:var(--mute);font-weight:400}
+.phase{text-align:center;font-size:12px;color:#c6d6ee;line-height:1.35}
+.current-line{margin-top:6px;font-size:14px}
+.current-line b{font-size:19px}
+.day-focus{margin:9px 0 6px;border-radius:10px;background:var(--bg);padding:9px 12px;font-size:13px}
+.day-focus>div{display:flex;justify-content:space-between;align-items:end;margin-top:5px}
+.day-focus span{display:grid;justify-items:center;gap:2px}
+.day-focus i{width:20px;border-radius:4px 4px 0 0;background:#71bcff}
+.day-focus.heat i{background:#ffab60}
+.day-focus small{color:var(--mute)}
+.wcard>.daystrip,.hourly>.daystrip{margin-block:4px 10px}
+.chip.dchip.on .wx path[stroke="#60a5fa"]{stroke:white}
+.chip.dchip.on .wx path[fill="#94a3b8"],.chip.dchip.on .wx path[fill="#64748b"]{fill:#dbeafe}
+@media(max-width:700px){
+  .hero .sub{display:none}
+  .hero,body.returning .hero{padding-block:9px}
+  .hero h1{font-size:21px}
+  .hero .logo{width:32px;height:32px}
+  .tabs{padding-block:5px}
+  main.wrap{padding-top:10px}
+  #loc-card{margin-bottom:6px}
+  .chip.dchip{min-width:55px;padding-inline:6px}
+  .days{gap:5px}
+  .wc-head{padding:10px 14px 5px}
+  .wc-head h3.wc-sum{font-size:21px}
+  .radarb{padding:7px 9px;gap:3px}
+  .radar-hint{font-size:11px}
+  .radar-key{gap:3px}
+  .forecast-fold{padding-inline:14px}
+  .hourly>summary,.why>summary{padding:11px 14px}
+}
+.timing{font-weight:600;font-size:16px;color:#b9ddff}
+.timing+.outlook{padding-block:4px;border-block:1px solid var(--line);color:var(--ink);font-size:14px}
+@media(max-width:370px){
+  .loc-mini{gap:4px}
+  .loc-mini>span{font-size:13px}
+  #loc-edit{font-size:12px;padding-inline:7px}
+  .radar-caption{font-size:12px;gap:2px}
+  .radar-caption small{font-size:10px}
+  .wc-head{padding-inline:10px}
+  .hero,body.returning .hero{padding-block:5px}
+  .phase{font-size:11px}
+  .radarb{margin:5px 0;padding:5px 6px}
+  .wc-head h3.wc-sum{font-size:19px}
+}
+.forecast-key>.key-title{font-size:16px;font-weight:600;min-height:28px}
+.forecast-key[open]>.key-title:after{transform:rotate(225deg)}

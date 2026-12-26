@@ -8,9 +8,20 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
 ## Features
 
 **תחזית (Forecast)**
-- Opens on today (from the current hour) in full and tomorrow as a short card; chips pick another day
-- One plain sentence per card (median of the models per hour, how spread out, the wettest 3 hours, hedged by agreement)
-- Today opens with "now" from the nearest gauge (temperature, raining or dry, when it last rained), and a warning
+- Day buttons keep temperatures and the share of available ensemble members reaching
+  the selected cumulative rain threshold (default 0.5 mm). This share is uncalibrated.
+  The separate count in the explanation uses the main forecasts. For example, 36% of
+  members can reach the threshold while none of five main forecasts do. Those five
+  may still predict small amounts. Bar colours represent hourly intensity in mm/h.
+- Today keeps the rest of the day visible alongside the near-term outlook. The
+  overview can show radar, a daily rain strip, temperature, feels-like or gusts.
+  Expand the card for measurements, hourly details and model comparisons.
+- Radar leads start at the scan time. A dry headline requires a fresh scan (up to
+  20 minutes old), continuous five-minute coverage and no qualifying signal.
+  A scan at 10:40 covers through 11:40 even when the page is read at 10:52.
+  Any overlapping hourly indication keeps its own source and clock interval.
+  The second hour has a separate caption and cannot supply the first hour's rain type.
+- Station details include current temperature, recent rain and a warning
   when most models had rain in the last two hours and the gauge stayed dry, or the reverse
 - Today also has the next hour from the IMS rain radar (where it is collected): when rain arrives or stops, which way
   the clouds move, and 5-minute bars from half an hour ago to an hour ahead (`server/radar-collect.py`). Each step ahead
@@ -32,7 +43,7 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
 - The radar and hourly rain bars share one mm/h legend. Colour and height show intensity. Tap, drag, hover or use the
   arrow keys to see the time, rate or hourly total, and forecast chance. Past hours use gauge readings where available.
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
-- Hour by hour, open by default, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
+- Hour by hour, in the expandable table, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
 - Day chips for the coming week with an icon, the chance of rain and the high and low
 - A weather icon per hour: rain from the chance and typical amount in that row, sky from cloud cover, moon at night, bolt for thunder
@@ -157,6 +168,24 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 `python3 test/radar-stability.py` and `node test/radar-stability.test.js` check radar direction, forecast spread and missing history.
 
 `node test/rain-bars.test.js` checks the legend, rain levels, tap, hover and keyboard interaction, and fallback without radar using Playwright. Set `CHANNEL=chrome` to use installed Chrome.
+
+### Mobile forecast checks
+
+With Playwright and Chrome installed, run the following from the repository root.
+
+```sh
+export CHANNEL=chrome
+node test/forecast-mobile.test.js
+node test/radar-window.test.js
+./build.sh
+FORECAST_HTML="$PWD/dist/rain-or-not.html" node test/forecast-mobile.test.js
+WEATHER_TEST_URL="file://$PWD/dist/rain-or-not.html" node test/radar-window.test.js
+```
+
+The tests use controlled inputs at 320, 360 and 390 CSS pixels. The 10:52 case
+uses a synthetic hourly signal and later ensemble drizzle. The original phone
+inputs were unavailable. Set WEATHER_TEST_URL to the published Weather URL to
+exercise the deployed interface with the same fixtures. Check live data separately.
 
 ## Local history and the next hour
 

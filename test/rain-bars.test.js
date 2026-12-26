@@ -6,6 +6,7 @@ const path = require('node:path');
 async function check(browser, width) {
   const touch = width < 600;
   const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: touch, isMobile: touch });
+  await page.clock.setFixedTime(new Date('2026-12-24T06:00:00Z'));
   await page.route('**/*', route => route.request().url().startsWith('file://') ? route.continue() : route.abort());
   await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
     const R = window.R;
@@ -38,6 +39,7 @@ async function check(browser, width) {
     return strip.getAttribute('aria-valuetext');
   };
   const table = page.locator('.hourly');
+  await table.locator('summary').first().click();
   const top = await table.evaluate(el => el.offsetTop);
   assert.match(await inspect(radar, 8), /08:00.*5 מ״מ לשעה.*80%/);
   assert.match(await inspect(day, 8), /08:00.*0.4 מ״מ.*100%/);
