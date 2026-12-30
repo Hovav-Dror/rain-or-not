@@ -42,6 +42,13 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
   pixel represents the original ~2.5 km cell, even at street zoom.
 - The radar and hourly rain bars share one mm/h legend. Colour and height show intensity. Tap, drag, hover or use the
   arrow keys to see the time, rate or hourly total, and forecast chance. Past hours use gauge readings where available.
+- In “שעות קודמות”, each station reading can be compared with a forecast saved up to three hours before the hour
+  began. This device keeps the latest site snapshot for each place and hour (up to 120 entries, filtered to 28 hours
+  on the next load), including median temperature, feels-like temperature, median rain and hourly rain chance.
+  Otherwise the town's IMS forecast supplies rain, temperature and rain chance where available. The icon describes
+  the station reading. The percentage is from the saved forecast. A dash means the probability is unavailable.
+  The time next to the source indicates when the forecast was saved.
+  A model estimate marked ≈ never counts as an observation. Radar projections are separate from this comparison.
 - A line under the sentence when the IMS forecast has clearly more rain than the models in some hours
 - Hour by hour, in the expandable table, from all ensemble members pooled: chance it isn't dry (>=0.1 mm), typical rain
   (median of the wet members), peak (their 90th percentile), temperature and feels-like
@@ -97,6 +104,8 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   but not counted in the vote; every run is archived in `weather-data/archive/`, and each fc run then rebuilds
   `public/fc/leads/<lid>.json` (each day's IMS forecast as it stood 1–7 days before), which the stats tab scores.
   `python3 ims-collect.py leads` rebuilds it by hand.
+  The `fc` run also includes recent pre-hour forecasts in each town file's `earlier` field. It records the capture
+  time per town. For older runs, the completed archive file's modification time bounds availability conservatively.
 
 - `google-collect.py` (every 3 h): Google Weather hourly forecast (48 h) for the places in `server/google-places.json`, into
   `public/google/`. Key in `~/.google-weather-key` (chmod 600) or `$GOOGLE_WEATHER_KEY`, sent as a header. Two requests

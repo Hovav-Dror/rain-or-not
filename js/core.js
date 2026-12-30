@@ -308,7 +308,8 @@ window.R = window.R || {};
         const j = await R.fetchJSON(IMS_BASE + 'fc/' + n.s.lid + '.json', { ttl: 30 * 60e3 });
         const at = new Map(j.time.map((t, i) => [t, i]));
         const mk = arr => ({ get: (date, h) => { const i = at.get(R.hourKey(h >= 24 ? R.addDays(date, 1) : date, h % 24)); return i == null || !arr ? null : arr[i]; } });
-        return { place: n.s, km: n.km, issued: j.issued, ser: { rain: mk(j.rain), temp: mk(j.temp), chance: mk(j.chance) } };
+        return { place: n.s, km: n.km, issued: j.issued, earlier: j.earlier,
+          ser: { rain: mk(j.rain), temp: mk(j.temp), chance: mk(j.chance) } };
       } catch (e) { return null; }
     }
   };

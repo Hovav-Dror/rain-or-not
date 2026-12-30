@@ -25,6 +25,15 @@ async function check(browser, width) {
   const day = page.locator('.daystrip .rain-strip').first();
   const key = page.locator('.rain-key');
   await radar.waitFor();
+  assert.equal(await radar.locator('i.now').count(), 1);
+  assert.equal(await radar.getAttribute('aria-valuenow'), '8');
+  assert.match(await radar.getAttribute('aria-valuetext'), /^08:00 · הערכת מכ״ם לפי תנועת הגשם\n/);
+  assert.match(await radar.locator('i').nth(6).getAttribute('data-tip'), /^07:50 · סריקת מכ״ם\n/);
+  assert.deepEqual(await page.locator('.radarb .rax span').allTextContents(), ['07:20', 'עכשיו', '08:25', '08:50']);
+  assert.ok(await page.locator('.radarb').evaluate(chart => {
+    const center = el => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+    return Math.abs(center(chart.querySelector('i.now')) - center(chart.querySelector('.rax .now'))) < 1;
+  }));
   assert.equal(await key.count(), 1);
   assert.equal(await key.locator('i').count(), 5);
   assert.ok(await key.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
@@ -41,7 +50,7 @@ async function check(browser, width) {
   const table = page.locator('.hourly');
   await table.locator('summary').first().click();
   const top = await table.evaluate(el => el.offsetTop);
-  assert.match(await inspect(radar, 8), /08:00.*5 מ״מ לשעה.*80%/);
+  assert.match(await inspect(radar, 8), /08:00.*5 מ״מ לשעה.*80%/s);
   assert.match(await inspect(day, 8), /08:00.*0.4 מ״מ.*100%/);
   assert.equal(await table.evaluate(el => el.offsetTop), top);
   await day.press('End');

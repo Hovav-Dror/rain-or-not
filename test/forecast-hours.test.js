@@ -5,7 +5,14 @@ global.document = { addEventListener() {} };
 require('../js/core.js');
 require('../js/forecast.js');
 const R = window.R;
-const out = { querySelector: () => null, querySelectorAll: () => [] };
+R.state.loc = { name: 'רחובות', lat: 31.89, lon: 34.81 };
+const scroll = { scrollTop: 0, scrollHeight: 500 };
+const hourlyPanel = { open: true, addEventListener(type, fn) { this[type] = fn; } };
+const earlierPanel = {
+  open: false, closest: () => hourlyPanel, querySelector: () => scroll,
+  addEventListener(type, fn) { this[type] = fn; }
+};
+const out = { querySelector: () => null, querySelectorAll: selector => selector === '.earlier' ? [earlierPanel] : [] };
 R.$ = selector => selector === '#fc-out' ? out : {};
 R.todayStr = () => '2026-12-19';
 R.nowHour = () => 8;
@@ -44,8 +51,13 @@ R.ims.gauge = async () => ({
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(out.innerHTML.includes('class="hourly"'), out.innerHTML.slice(0, 160));
   const [past, future] = out.innerHTML.split('<details class="earlier">')[1].split('</details>');
-  assert.equal(past.match(/<tr><th>\d\d:00/g).length, 8);
-  assert.match(past, /07:00.*>0°.*≈15°.*>3\.0<.*06:00/);
+  const pastHours = Array.from(past.matchAll(/<tr><th>(\d\d:00)/g), m => m[1]);
+  assert.deepEqual(pastHours, Array.from({ length: 8 }, (_, h) => R.hh(h)));
+  earlierPanel.open = true;
+  earlierPanel.toggle();
+  assert.equal(scroll.scrollTop, scroll.scrollHeight);
+  earlierPanel.open = false;
+  assert.match(past, /07:00.*>0°.*≈15°.*>3\.0</);
   assert.match(past, /תחנת בדיקה.*הערכת מודלים/);
   assert.match(future, /מורגש.*עננות.*סיכוי לגשם.*08:00.*18°.*16°.*70%/s);
   assert.doesNotMatch(future, /אופייני/);
@@ -120,5 +132,55 @@ R.ims.gauge = async () => ({
   noHistory = true;
   R.forecast.rerender();
   assert.doesNotMatch(out.innerHTML, /class="yesterday"/);
+  // A later model update must not rewrite the forecast saved before 07:00.
+  const storage = new Map();
+  global.localStorage = { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) };
+  const actualNow = Date.now;
+  R.state.loc = {name:'רחובות',lat:31.90,lon:34.81}; // start a new load with the test clock
+  const visitAt = async (h, minute) => {
+    Date.now = () => R.localToUTC(R.todayStr(), h).getTime() + minute * 60000;
+    R.nowHour = () => h;
+    R.forecast.show();
+    await new Promise(resolve => setImmediate(resolve));
+    return out.innerHTML.split('<details class="earlier">')[1]?.split('</details>')[0];
+  };
+  const entry = (h, minutes, rain) => ({at: R.localToUTC(R.todayStr(), h).getTime() - minutes * 60000, rain, temp: 9});
+  const earlier = {
+    [time[0]]: entry(0, 40, 0),
+    [time[4]]: entry(4, 181, 8),
+    [time[5]]: entry(5, 0, 7),
+    [time[6]]: {...entry(6, 50, 0), chance: 0},
+    [time[7]]: {...entry(7, 110, 1.5), chance: 65}
+  };
+  const empty = { get: () => null };
+  R.ims.forecast = async () => ({place: {name:'רחובות'}, km: 1, earlier, ser: {rain:empty, temp:empty, chance:empty}});
+  hourly.temperature_2m.fill(17);
+  hourly.precipitation[8] = 2;
+  await visitAt(6, 40);
+  assert.equal(JSON.parse(storage.get('rn:earlier')).length, 3);
+  hourly.temperature_2m.fill(21);
+  hourly.precipitation[8] = 0;
+  const comparison = await visitAt(8, 5);
+  assert.equal(comparison.match(/class="prior"/g).length, 3);
+  assert.match(comparison, /טמפ׳.*מורגש.*גשם<br>במ״מ.*סיכוי<br>לגשם/);
+  assert.match(comparison, /saved-chance" rowspan="2">–<.*>9°<.*>0<.*שמ״ט <bdi>אתמול 23:20/);
+  assert.match(comparison, /06:00.*>0%<.*שמ״ט <bdi>05:10/);
+  assert.match(comparison, /07:00.*>3\.0<.*>100%<.*>17°<.*>2\.0<.*האתר <bdi>06:40/);
+  assert.doesNotMatch(comparison, />65%<|>21°</);
+  hourly.precipitation[9] = 1;
+  R.state.loc = {name:'חיפה',lat:32.8,lon:35};
+  const otherPlace = await visitAt(8, 15);
+  assert.match(otherPlace, /סיכוי<br>לגשם.*גשם<br>במ״מ.*טמפ׳.*מורגש/);
+  const nextHours = out.innerHTML.split('<details class="earlier">')[1].split('</details>')[1];
+  assert.match(nextHours, /prob-col.*mm-col.*temp-col.*google-col.*wind-col/);
+  assert.match(nextHours, /אופייני.*טמפ׳.*גוגל.*רוח/);
+  assert.match(nextHours, /class="amount".*class="tmp".*class="gcol".*class="wind"/);
+  assert.match(otherPlace, /07:00.*class="wxc".*class="saved-chance".*>65%<.*>3\.0<.*>1\.5<.*שמ״ט <bdi>05:10/);
+  assert.doesNotMatch(otherPlace, /האתר <bdi>/);
+  R.ims.gauge = async () => null;
+  const estimated = await visitAt(8, 25);
+  assert.match(estimated, /≈/);
+  assert.doesNotMatch(estimated, /class="prior"|>65%</);
+  Date.now = actualNow;
   console.log('Forecast history and dry hours passed');
 })();

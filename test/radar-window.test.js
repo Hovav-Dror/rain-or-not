@@ -64,6 +64,12 @@ async function check(browser, width) {
     if (['photo','secondOnly','full','conflict'].includes(name)) {
       assert.equal(title, ['photo','secondOnly'].includes(name) ? 'יבש לפי המכ״ם עד 11:40' : 'יבש בשעה הקרובה לפי המכ״ם');
       assert.match(phase[0], /בשעה השנייה ייתכן טפטוף לפי המודלים/);
+      const ticks = card.locator('.rax span');
+      assert.deepEqual(await ticks.allTextContents(), ['photo','secondOnly'].includes(name)
+        ? ['10:10', 'עכשיו', '11:15', '11:40', '12:40']
+        : ['10:20', 'עכשיו', '11:20', '11:50', '12:50']);
+      assert.ok(await ticks.evaluateAll(labels => labels.every((label, i) =>
+        !i || label.getBoundingClientRect().left > labels[i - 1].getBoundingClientRect().right)));
       assert.doesNotMatch(line.join(''), /טפטוף/);
       assert.match(await card.locator('.outlook').innerText(), /19:00/);
       if (name === 'photo') assert.match(line[0], /התחזית השעתית.*10:00–11:00/);

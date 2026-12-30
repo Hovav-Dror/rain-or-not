@@ -26,7 +26,8 @@ Writes into DATA (default /srv/static/weather-data):
                               index i = the UTC hour start+i: rain total in that hour (only if all six 10-minute values
                               arrived); temp and feel (apparent temperature) at the end of that hour
   public/fc/index.json        forecast places [{lid, name, lat, lon}] and the time of the last run
-  public/fc/<lid>.json        {"issued", "time": [local "YYYY-MM-DDTHH:00"], "rain": [], "temp": [], "chance": []}
+  public/fc/<lid>.json        {"issued", "time": [local "YYYY-MM-DDTHH:00"], "rain": [], "temp": [], "chance": [],
+                               "earlier": {local hour: {at: UTC milliseconds, rain, temp, chance}}}
   public/fc/leads/<lid>.json  {"from": first day, "leads": {"1": {"YYYY-MM-DD": [24 hourly rain values], ...}, ... "7": {...}}}
                               lead L of day D = the last run issued before D 00:00 local minus L-1 days (lead 1: the
                               last run of the day before), like the models' "N days before". Value h = the hour h..h+1,
@@ -40,7 +41,7 @@ public/ is served at https://numbersguys.com/weather/ims/ (deploy.sh links it in
 Data: Israel Meteorological Service. Python 3 standard library only.
 """
 from zoneinfo import ZoneInfo
-import contextlib, datetime as dt, fcntl, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
+import contextlib, datetime as dt, fcntl, glob, gzip, json, math, os, sys, time, urllib.request, xml.etree.ElementTree as ET
 
 DATA = os.environ.get('IMS_DATA', '/srv/static/weather-data')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -441,12 +442,47 @@ def warn():
     print(f'warn: {len(ws)} warnings')
 
 
+def remember_hours(hours, forecast, captured):
+    """Keep only the next three whole hours after the town's data became available."""
+    stamp = int(captured * 1000)
+    start = dt.datetime.fromtimestamp(captured, dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    for n in range(1, 4):
+        local = (start + dt.timedelta(hours=n)).astimezone(JERUSALEM)
+        if local.replace(fold=0).utcoffset() != local.replace(fold=1).utcoffset():
+            continue  # the feed cannot distinguish the two occurrences of the same clock hour
+        key = local.strftime('%Y-%m-%dT%H:00')
+        if key not in forecast['time'] or hours.get(key, {}).get('at', 0) >= stamp:
+            continue
+        i = forecast['time'].index(key)
+        values = {k: forecast[k][i] for k in ('rain', 'temp', 'chance') if i < len(forecast.get(k, []))}
+        if any(v is not None for v in values.values()):
+            hours[key] = dict(at=stamp, **values)
+
+
+def recent_forecasts():
+    """Include the start of today even on the first visit from this browser."""
+    out = {}
+    today = dt.datetime.now(JERUSALEM).date().isoformat()
+    for path in sorted(glob.glob(f'{DATA}/archive/fc-*.json.gz'))[-12:]:
+        try:
+            with gzip.open(path) as fh:
+                run = json.load(fh)
+            # Older runs only recorded the batch start. Use the completed file as an upper bound.
+            completed = os.path.getmtime(path)
+            for lid, forecast in run['places'].items():
+                remember_hours(out.setdefault(lid, {}), forecast, forecast.get('captured', completed))
+        except (OSError, EOFError, ValueError, TypeError, KeyError) as e:
+            print('skip earlier forecast', path, e, file=sys.stderr)
+    return {lid: {k: v for k, v in hours.items() if k[:10] >= today} for lid, hours in out.items()}
+
+
 def fc():
     places = json.loads(get(PLACES_URL))['data']['locations'].values()
     places = [p for p in places if p.get('is_park') != '1']  # towns only; nature reserves are skipped
     if os.environ.get('IMS_LIMIT'): places = places[:int(os.environ['IMS_LIMIT'])]  # for testing
     issued = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
     index, archive = [], {}
+    earlier = recent_forecasts()
     for p in places:
         try:
             data = json.loads(get(FC_URL.format(p['lid'])))['data']
@@ -460,9 +496,13 @@ def fc():
                'temp': [num(h.get('precise_temperature') or h.get('temperature')) for h in rows],
                'chance': [num(h.get('rain_chance')) for h in rows]}
         if not rows: continue
+        captured = time.time()
+        out['earlier'] = earlier.get(str(p['lid']), {})
+        remember_hours(out['earlier'], out, captured)
         save(f"{DATA}/public/fc/{p['lid']}.json", out)
         index.append({'lid': int(p['lid']), 'name': p['name'], 'lat': float(p['lat']), 'lon': float(p['lon'])})
-        archive[p['lid']] = {k: out[k] for k in ('time', 'rain', 'temp')}
+        archive[p['lid']] = {k: out[k] for k in ('time', 'rain', 'temp', 'chance')}
+        archive[p['lid']]['captured'] = captured
         time.sleep(1.5)  # be gentle with ims.gov.il
     save(f'{DATA}/public/fc/index.json', {'issued': issued, 'places': index})
     save(f"{DATA}/archive/fc-{issued[:13]}.json.gz", {'issued': issued, 'places': archive}, gz=True)

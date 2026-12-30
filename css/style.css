@@ -418,6 +418,17 @@ body.returning .hero{padding-block:18px 16px}
 .yesterday .same-hour{background:var(--bg2);font-weight:600}
 .yesterday>.scroll,.earlier>.scroll{max-height:min(38vh,280px)}
 .earlier tr{height:35px}
+.earlier .prior-key{margin:0;padding:0 14px 8px;font-size:12px;color:#b9ddff}
+.earlier .prior{height:24px}
+.earlier .prior td{font-size:12px;color:#b9ddff;border-top:0;padding-block:0 5px}
+.earlier .prior b{font-weight:500}
+.earlier .ptable .origin{font-size:11px;white-space:normal}
+.earlier .wxc small{color:var(--mute)}
+.earlier .ptable .tmp small{font-size:11px}
+.earlier .ptable .amount{text-align:center}
+.earlier .plegend{padding:0 14px 4px}
+.earlier tr:has(+.prior){height:27px}
+.earlier tr:has(+.prior)>:not([rowspan]){border-bottom:0;padding-bottom:0}
 .yesterday thead th,.earlier thead th{position:sticky;top:0;background:var(--bg2);padding-block:8px}
 .hourly summary .small{margin-inline-start:auto}
 .hgrid{padding:0 14px 6px;font-variant-numeric:tabular-nums}
@@ -533,9 +544,13 @@ svg.wx{display:block;flex:none}
 .hgrid .hr>i.gx{opacity:.85;outline:1px dashed var(--line2);outline-offset:-1px}
 /* rain radar: the next hour, in the today card */
 .radarb{margin:8px 0 6px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;font-size:14px;display:flex;flex-direction:column;gap:4px}
+.radarb .rain-strip.inspecting::after{white-space:pre-line;text-wrap:balance;width:100%}
+@container (max-width:300px){.radarb .rain-strip.inspecting::after{font-size:12px;padding-inline:4px}}
+.rain-strip .hour-break{justify-self:center;height:100%;border-left:1px solid var(--mute)}
 .rax{font-size:11px;line-height:1.15}
 .rax span{white-space:nowrap;justify-self:center}
-.rax span:first-child{justify-self:start}.rax span:last-child{justify-self:end}
+.rax .now{font-weight:600;color:var(--ink)}
+.rax span:first-child:not(.now){justify-self:start}.rax span:last-child:not(.now){justify-self:end}
 .radar-key{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 12px;margin-top:3px}
 .radar-key .rain-key{margin-top:0}
 .radar-hint{font-size:12px;line-height:1.3}
@@ -556,6 +571,30 @@ svg.wx{display:block;flex:none}
 .ptable .p2{display:none}
 @media (max-width:620px){
   .ptable{font-size:13px}
+  .ptable:has(.hour-cols){table-layout:fixed}
+  .hour-cols .time-col,.hour-cols .prob-col{width:14%}
+  .hour-cols .icon-col{width:8%}
+  .hour-cols .mm-col,.hour-cols .temp-col{width:19%}
+  .hour-cols .wind-col{width:17%}
+  .hourly:has(.google-col) .mm-col{width:16%}
+  .hourly:has(.google-col) .temp-col{width:14%}
+  .hourly:has(.google-col) .wind-col{width:14%}
+  .hour-cols .google-col{width:12%}
+  .hourly:has(.dry-cols) .temp-col{width:26%}
+  .hourly:has(.dry-cols) .mm-col,.dry-cols .degree-col{width:13%}
+  .ptable:has(.hour-cols) :is(th.wind,th.gcol small,th small .p2){white-space:normal}
+  .ptable:has(.hour-cols) :is(.wind span,.wind small,.amount b){display:block}
+  .ptable:has(.hour-cols) :is(.wind br,.amount .sl){display:none}
+  .ptable:has(.hour-cols) th.chance{white-space:normal}
+  .ptable:has(.hour-cols) :is(th,td){padding-inline:2px}
+  .ptable:has(.hour-cols) .wxc{padding-inline:0}
+  .ptable:has(.hour-cols) :is(.amount,thead th:nth-child(4)){text-align:center}
+  .ptable:has(.hour-cols) .pbar{display:none}
+  .earlier .ptable .origin{line-height:1.3}
+  .earlier .ptable .tmp{white-space:normal}
+  .earlier>.scroll:has(.prior){max-height:300px}
+  @media(max-height:760px){.earlier>.scroll:has(.prior){max-height:249px}}
+  @media(max-height:600px){.earlier>.scroll:has(.prior){max-height:198px}}
   .ptable th,.ptable td{padding:5px 3px}
   .ptable td.wxc{width:24px;padding:2px 0}
   .ptable td.wxc svg.wx{width:22px;height:22px}
