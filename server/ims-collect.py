@@ -231,6 +231,8 @@ def _obs(root):
             'low': valid(num(o.findtext('TDmin')), -60, 65),
             'high': valid(num(o.findtext('TDmax')), -60, 65),
             'wind': round(ws*3.6, 1) if ws is not None else None,
+            'wd': valid(num(o.findtext('WD')), 0, 360),
+            'wd_std': valid(num(o.findtext('STDwd')), 0, 180),
             'gust': round(gust*3.6, 1) if gust is not None else None}
         touched.setdefault(stn, set()).add(hk)
     old = hour_key(dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=48))

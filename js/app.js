@@ -7,6 +7,7 @@
   let accView = 'bt';
   function showAcc(v) {
     accView = v;
+    if (v === 'st') R.stats.refreshChecks?.();
     ['bt', 'st'].forEach(k => {
       R.$('#acc-' + k).hidden = k !== v;
       const b = R.$(`[data-acc="${k}"]`); b.classList.toggle('on', k === v); b.setAttribute('aria-pressed', k === v);
@@ -27,10 +28,10 @@
   /** Query string for the current view. The address bar leaves out the home place, so a bookmark or
    *  autocompleted address keeps opening at home; the share link (full=true) always names the place. */
   R.viewQuery = function (full) {
-    const l = full ? R.fixedPlace(R.state.loc) : R.state.loc, home = R.homeLoc();
+    const l = full && R.state.loc ? R.fixedPlace(R.state.loc) : R.state.loc, home = R.homeLoc();
     const p = new URLSearchParams();
     p.set('tab', R.currentTab === 'accuracy' ? (accView === 'st' ? 'stats' : 'backtest') : R.currentTab);
-    if (full || (!l.live && (!home || home.live || R.locKey(home) !== R.locKey(l)))) {
+    if (l && (full || (!l.live && (!home || home.live || R.locKey(home) !== R.locKey(l))))) {
       p.set('lat', l.lat.toFixed(4)); p.set('lon', l.lon.toFixed(4)); p.set('name', l.name);
       if (l.region) p.set('region', l.region);
     }
@@ -42,16 +43,27 @@
     try { history.replaceState(null, '', R.viewQuery(false)); } catch (e) { /* file:// in some browsers */ }
   };
 
+  let waitingForPlace = false, requestedLocation = false;
   R.go = function (tab) {
     if (ACC[tab]) { showAcc(ACC[tab]); tab = 'accuracy'; }
     if (!TABS.includes(tab)) tab = 'forecast';
     R.currentTab = tab;
+    waitingForPlace = !R.state.loc && tab !== 'about';
     TABS.forEach(t => {
-      R.$('#tab-' + t).hidden = t !== tab;
+      R.$('#tab-' + t).hidden = t !== tab || waitingForPlace;
       const b = R.$(`[data-tab="${t}"]`);
       b.classList.toggle('on', t === tab); b.setAttribute('aria-selected', t === tab);
     });
     R.$('#loc-card').hidden = tab === 'about';
+    if (waitingForPlace) {
+      if (!requestedLocation) {
+        requestedLocation = true;
+        R.locate();
+      }
+      R.syncURL();
+      return;
+    }
+    if (tab === 'about') window.scrollTo(0, R.$('.hero').offsetHeight);
     if (tab === 'forecast') R.forecast.show();
     R.historyView.show(tab === 'history');
     if (tab === 'map') R.map.show();
@@ -118,10 +130,17 @@
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('sw.js').catch(() => { /* the site works without it */ });
     }
+    const help = R.$('#install-help');
+    if (navigator.standalone || window.matchMedia('(display-mode: standalone)').matches) return;
+    help.hidden = false;
+    help.addEventListener('click', () => {
+      R.go('about');
+      R.$('#install-guide h2').focus({ preventScroll: true });
+    });
     const btn = R.$('#install-btn');
     let prompt = null;
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; btn.hidden = false; });
-    window.addEventListener('appinstalled', () => { btn.hidden = true; prompt = null; R.toast('האתר הותקן'); });
+    window.addEventListener('appinstalled', () => { help.hidden = true; btn.hidden = true; prompt = null; R.toast('האתר הותקן'); });
     btn.addEventListener('click', async () => {
       if (!prompt) return;
       prompt.prompt();
@@ -135,7 +154,7 @@
     // A link that names a place wins (shared links); otherwise the saved home place; otherwise the last place used.
     const home = R.homeLoc();
     if (u.loc) R.state.loc = R.fixedPlace(u.loc);
-    else if (home && isFinite(home.lat) && isFinite(home.lon)) R.state.loc = home;
+    else if (home) R.state.loc = home;
     else R.state.loc = R.savedPlace(R.state.loc);
     R.initPlaces();
     initSettings();
@@ -146,9 +165,9 @@
     R.map.init();
     R.$$('[data-tab]').forEach(b => b.addEventListener('click', () => R.go(b.dataset.tab)));
     R.$$('[data-goto]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); R.go(b.dataset.goto); }));
-    if (R.state.loc.live) R.locate();
+    R.onLoc(() => waitingForPlace ? R.go(R.currentTab) : R.syncURL());
+    if (R.state.loc?.live) R.locate();
     R.go(u.tab || 'forecast');
-    R.onLoc(() => R.syncURL());
     // Returning visitors get a short header (and a folded place card, see places.js).
     document.body.classList.toggle('returning', !!R.store.get('seen', false));
     R.store.set('seen', true);

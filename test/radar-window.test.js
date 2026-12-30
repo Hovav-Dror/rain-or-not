@@ -50,7 +50,10 @@ async function check(browser, width) {
       return { time, j: { fc: frames }, step: 5, past, fc, chance };
     };
   }, { once: true }));
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const target = new URL(url);
+  target.searchParams.set('lat', '31.89');
+  target.searchParams.set('lon', '34.81');
+  await page.goto(target.href, { waitUntil: 'domcontentloaded' });
   const card = page.locator('.wcard').first();
   for (const name of ['photo','secondOnly','full','conflict','gap','skipped','short','stale','old','missing','wet','trace','dry']) {
     if (name === 'full') await page.clock.setFixedTime(new Date('2026-12-26T08:50:00Z'));

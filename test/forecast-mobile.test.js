@@ -13,6 +13,11 @@ async function check(browser, width, height) {
   await page.clock.setFixedTime(new Date('2026-12-24T06:00:00Z'));
   await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
     const R = window.R;
+    Object.defineProperty(navigator, 'geolocation', { value: {
+      getCurrentPosition(ok) {
+        queueMicrotask(() => ok({ timestamp: Date.now(), coords: { latitude: 31.8928, longitude: 34.8113 } }));
+      }
+    } });
     R.ims.forecast = R.ims.gauge = R.ims.warnings = R.google.forecast = async () => null;
 
     R.ims.warnings = async () => window.scenario === 'warning' ? [{
@@ -62,6 +67,7 @@ async function check(browser, width, height) {
     };
   }, { once: true }));
   await page.goto('file://' + target);
+  assert.match(await page.locator('#loc-mini-t').innerText(), /רחובות/);
   const card = page.locator('.wcard').first();
   const cases = { return: /יורד גשם.*08:30.*19:00/s, soon: /20 דקות/, drizzle: /טפטוף/, second: /הערכת מכ״ם גסה/, warning: /אזהרה אדומה/,
     trace: /טפטוף חלש מתחת לסף הפס/, evening: /19:00/, heat: /מורגשת.*39°/, wind: /משבי רוח.*54/, dry: /טמפרטורה/, stale: /19:00/, missing: /19:00/ };
@@ -91,10 +97,16 @@ async function check(browser, width, height) {
       }
       await page.evaluate(() => window.scrollTo(0, 0));
     }
-    if (name === 'stale' || name === 'missing') assert.equal(await card.locator('.radarb').count(), 0);
+    if (name === 'stale' || name === 'missing') {
+      assert.equal(await card.locator('.radarb').count(), 0);
+      assert.ok(await card.locator('[data-retry-radar]').isVisible());
+    }
     assert.ok(await page.evaluate(() => !scrollY && document.documentElement.scrollWidth <= innerWidth &&
       [...document.querySelectorAll('.wc-head h3,.wc-head .radarb,.day-focus,.outlook')].every(e => e.getBoundingClientRect().bottom <= innerHeight)), name + ' fit ' + width);
   }
+  await page.evaluate(() => { window.scenario = 'return'; });
+  await card.locator('[data-retry-radar]').click();
+  await card.locator('.radarb').waitFor();
   await page.clock.setFixedTime(new Date('2026-12-24T21:30:00Z'));
   await page.evaluate(() => { window.scenario = 'midnight'; document.querySelector('#fc-refresh').click(); });
   await card.locator('.radarb').waitFor();

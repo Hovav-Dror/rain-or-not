@@ -25,4 +25,7 @@ assert local(east, north, [], north) == [71, None]
 assert local(east, [], east, east) is None
 assert local([vector(0, 0.1)], east, east, east) is None
 assert local([vector(0), vector(180)], east, east, east) is None
-print('Radar heading tests passed')
+grid = radar['stability_grid']([east, [vector(0, 3)], east, east],235,235)
+assert 18 < grid['speedChange'][1][1] < 21
+assert grid['speedChange'][5][5] is None
+print('Radar heading and speed tests passed')

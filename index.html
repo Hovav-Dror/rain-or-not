@@ -38,6 +38,7 @@
   <div class="logo" aria-hidden="true"><svg viewBox="30 0 108 72" fill="none"><path d="M98 30a9 9 0 0 1 2-17.8 13 13 0 0 1 24.6 2.4A8 8 0 0 1 126 30Z" fill="none" stroke="#60a5fa" stroke-width="2.4" opacity=".6"/><path d="M44 40a11 11 0 0 1 3-21.6 17 17 0 0 1 32-3.2 13 13 0 0 1 24 6.2A9.5 9.5 0 0 1 112 40Z" fill="#60a5fa"/><path d="M48 46l-3.5 10" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/><path d="M60 46l-6.3 18" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/><path d="M72 46l-2.8 8" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/><path d="M84 46l-7.7 22" stroke="#fb923c" stroke-width="4" stroke-linecap="round"/><path d="M96 46l-4.9 14" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/><path d="M108 46l-6.3 18" stroke="#93c5fd" stroke-width="4" stroke-linecap="round"/></svg></div>
   <h1>תחזית מזג אוויר</h1>
   <p class="sub">חמישה מודלים מובילים זה לצד זה: האם ירד גשם, כמה חם יהיה, ועל מי כדאי לסמוך.</p>
+  <button type="button" id="install-help" class="btn ghost sm" hidden>התקנה בטלפון</button>
 </header>
 
 <nav class="tabs" role="tablist" aria-label="מצבים">
@@ -45,12 +46,12 @@
   <button role="tab" data-tab="map">מפה</button>
   <button role="tab" data-tab="history">היסטוריה</button>
   <button role="tab" data-tab="accuracy">דיוק</button>
-  <button role="tab" data-tab="about" aria-label="איך זה עובד">מידע</button>
+  <button role="tab" data-tab="about" aria-label="מידע והוראות התקנה">מידע</button>
 </nav>
 
 <main class="wrap">
   <section class="card" id="loc-card">
-    <div id="loc-mini" class="loc-mini"><span>📍 <span id="loc-mini-t"></span></span><button type="button" id="loc-edit" class="btn ghost sm" aria-expanded="false" aria-controls="loc-card">שינוי מקום והגדרות</button></div>
+    <div id="loc-mini" class="loc-mini"><span>📍 <span id="loc-mini-t" role="status"></span></span><button type="button" id="loc-edit" class="btn ghost sm" aria-expanded="false" aria-controls="loc-card">שינוי מקום והגדרות</button></div>
     <button id="skip-location" class="btn ghost sm" type="button" hidden></button>
     <div class="loc-row lf">
       <div class="search">
@@ -188,6 +189,40 @@
   </div>
 
   <div id="acc-st" hidden>
+    <section class="card" id="auto-checks" hidden>
+      <h2>גשם לפי שעה · בדיקה יומית</h2>
+      <p class="muted small">תחזיות Open-Meteo מול תחנות השמ״ט בשעות שבהן היו נתונים לכל חמשת המודלים. כל תחנה נספרת בנפרד.</p>
+      <div class="form-grid">
+        <label><span>אזור</span><select id="check-region">
+          <option value="all">כל הארץ</option><option value="north">צפון</option>
+          <option value="center">מרכז</option><option value="south">דרום</option>
+        </select></label>
+        <label><span>זמן מראש</span><select id="check-lead">
+          <option value="1">24 שעות</option><option value="2">48 שעות</option>
+          <option value="3">72 שעות</option><option value="5">120 שעות</option>
+        </select></label>
+        <label><span>גשם בשעה</span><select id="check-rain">
+          <option value="rain">מ־0.1 מ״מ</option><option value="moderate">מ־1 מ״מ</option>
+          <option value="heavy">מ־5 מ״מ</option>
+        </select></label>
+      </div>
+      <div id="check-result" aria-live="polite"></div>
+      <details id="check-calibration">
+        <summary>האם הכיול שיפר את דיוק התחזית?</summary>
+        <div class="form-grid">
+          <label><span>משך החלון</span><select id="fit-hours">
+            <option value="1">שעה</option><option value="3">3 שעות</option>
+            <option value="6">6 שעות</option><option value="12">12 שעות</option><option value="24">יממה</option>
+          </select></label>
+          <label><span>סף מצטבר בחלון</span><select id="fit-mm">
+            <option value="0.1">0.1 מ״מ</option><option value="0.5">0.5 מ״מ</option>
+            <option value="1">1 מ״מ</option><option value="2">2 מ״מ</option><option value="5">5 מ״מ</option>
+          </select></label>
+        </div>
+        <div id="fit-result" aria-live="polite"></div>
+      </details>
+      <div id="check-radar"></div>
+    </section>
     <section class="card">
       <h2>על איזו תקופה לבדוק?</h2>
       <p class="muted">נבדוק כל יום בתקופה: מה כל מודל צפה יום עד שבוע מראש, מול מה שירד בפועל. הדגש הוא על הימים שבהם המודלים <b>לא הסכימו</b> — שם הבחירה במודל משנה.</p>
@@ -219,6 +254,16 @@
 
   <!-- ABOUT -->
   <div id="tab-about" role="tabpanel" hidden>
+    <section class="card prose" id="install-guide">
+      <h2 tabindex="-1">התקנה בטלפון</h2>
+      <p>הוסיפו את התחזית למסך הבית כדי לפתוח אותה בלחיצה אחת, כמו אפליקציה.</p>
+      <button type="button" id="install-btn" class="btn" hidden>התקנה כאפליקציה</button>
+      <ul>
+        <li><b>אייפון (Safari)</b> — לחצו על כפתור השיתוף (ריבוע עם חץ למעלה), בחרו ״הוספה למסך הבית״ ולחצו על ״הוסף״.</li>
+        <li><b>אנדרואיד (Chrome)</b> — פתחו את תפריט שלוש הנקודות ⋮, בחרו ״הוספה למסך הבית״ ואשרו.</li>
+      </ul>
+      <p class="muted small">כדי שהתחזית תיפתח ביישוב שלכם, בחרו ״פתיחה תמיד במקום הזה״.</p>
+    </section>
     <section class="card prose">
       <h2>איך זה עובד</h2>
       <h3>תחזית</h3>
@@ -232,7 +277,7 @@
       <p>כשיורד גשם בשעות שבחרתם, האתר מחפש באותו יום שעות באותו אורך שבהן פחות מודלים צופים גשם, ומציע להעביר את החלון לשם. מי שחוזר לאתר רואה בכל מודל חץ ▲▼: כמה התחזית שלו עלתה או ירדה מאז הפעם הקודמת שראה את החלון, לפני 3 עד 30 שעות. ההשוואה נשמרת רק בדפדפן.</p>
       <p><b>התראות:</b> הכפתור ״התראה אם התחזית משתנה״ שומר את החלון. כשהתחזית עוברת בין ״יבש״, ״כנראה יבש״, ״לא ודאי״, ״כנראה גשם״ ו״גשם״, מגיעה התראה. באפליקציה מותקנת באנדרואיד הבדיקה רצה גם ברקע, כמה פעמים ביום. בשאר המכשירים, ובהם אייפון, הבדיקה רצה כשפותחים את האתר.</p>
       <h3>מתי לצאת?</h3>
-      <p>כשיש גשם בסביבה, אנחנו מחפשים לפחות 15 דקות רצופות שבהן הערכת הסיכוי לגשם נמוכה מ־25% בכל צעד של חמש דקות. ההערכה מבוססת על תנועת הגשם במכ״ם. עננים חדשים ושינויי כיוון עלולים לשנות אותה. כשזמן המדידה ישן מ־20 דקות לא מוצע חלון יציאה.</p>
+      <p>כשיש גשם בסביבה, אנחנו מחפשים לפחות 15 דקות רצופות שבהן הערכת הסיכוי לגשם נמוכה מ־25% בכל צעד של חמש דקות. ההערכה מבוססת על תנועת הגשם במכ״ם. עננים חדשים ושינויי כיוון עלולים לשנות אותה. כשזמן המדידה ישן מ־20 דקות לא מוצע חלון יציאה. בממטרים מפוזרים, ברוח משתנה או כשהמכ״ם מתקשה לחזות את התנועה, התזמון נחשב משוער כבר אחרי רבע שעה ומחפשים הפוגה רק בחצי השעה הראשונה מהסריקה. כשהגשם נרחב ותנועתו יציבה, וההערכות האחרונות הצליחו, טווח התזמון הקרוב עשוי להתארך עד 45 דקות. הרוח בתחנה סמוכה משמשת סימן לאי־ודאות. כיוון התנועה עצמו נמדד במכ״ם.</p>
       <h3>היסטוריה לפי מקום</h3>
       <p>המדידות מגיעות מהשירות המטאורולוגי ומ<a href="https://meteo.moag.gov.il/DailySummaryScreen">משרד החקלאות</a> דרך <a href="https://www.over.org.il/api">גרסאות לעם</a>. לכל מדד נבחרת תחנה בטווח 25 ק״מ לפי קרבה וזמינות הנתונים. אפשר לבחור תחנה ידנית. המדידות הן בתחנה עצמה. שיאי הטמפרטורה בארכיון השעתי עשויים להחמיץ שינויים בין שעות.</p>
       <p>יום גשם הוא יום עם 0.1 מ״מ לפחות. נקודת הטל מחושבת מטמפרטורה ולחות. קרינת השמש המצטברת מתארת אנרגיה למ״ר ואינה מדד UV. ההשוואות לשנים קודמות מבוססות על הימים הזמינים באותה תחנה.</p>
@@ -243,6 +288,7 @@
       <p>כברירת מחדל, תחזית נשפטת לפי <b>בלוקים של 3 שעות</b>: החלון מחולק לבלוקים, ובכל בלוק משווים את רמת הגשם (יבש, טפטוף, קל, גשם, חזק). אותה רמה שווה נקודה, רמה אחת הפרש שווה חצי, ויותר מזה שווה אפס. בלוקים שיבשים גם בתחזית וגם בפועל לא נספרים, כדי שחלון יבש ברובו לא ייתן ציון גבוה לתחזית שפספסה את הגשם. ציון של 75% ומעלה מסומן ✓, בין 50% ל-75% מסומן ≈, ומתחת לזה ✗. כך תחזית לגשם בבוקר, כשהגשם ירד בערב, נחשבת טעות גם אם הסכום היומי יצא דומה, והקדמה או איחור של עד שעה לא נחשבים טעות. אפשר לבחור גם שיפוט לפי כל שעה (הכי מחמיר), לפי הצבע של הסכום לחלון, או לפי הסף בלבד (השיטה הקודמת). השיטה שנבחרה משמשת גם לעמודת ״ציון״ בטבלת המדדים.</p>
       <p>השמ״מ, ומקומות שבהם נאספת גם תחזית של גוגל, מוצגים בעמודות הראשונות. הם לא נספרים בעמודת ״צופים גשם״ ולא משפיעים על הכוכב.</p>
       <h3>דיוק: מי מדויק לאורך זמן?</h3>
+      <p>הבדיקה היומית מודדת גם את תזמון הגשם. אנחנו לומדים מנתוני עבר באותו אזור ובעונה דומה, בוחרים בין כיול לפי מספר המודלים לכיול שנותן לכל מודל משקל משלו, ובודקים את הבחירה על ימים מאוחרים יותר. ב״למה?״ מוצגת הערכת המודלים המכוילת כשיש מספיק נתונים והשיטה הוכיחה שיפור. בטבלה השעתית היא מחליפה את ההצבעה רק כשאין מספיק ריצות אנסמבל ומסומנת ב־†. האחוז היומי ואחוזי האנסמבל נשארים כפי שחושבו.</p>
       <p>החישוב רץ על כל יום בתקופה. יום נחשב <b>יום מחלוקת</b> אם לפחות מודל אחד צפה גשם ולפחות אחד צפה יבש. רוב הימים בישראל יבשים וכל המודלים מסכימים עליהם — ימים כאלה מנפחים את ״אחוז הדיוק״ בלי לומר כלום, ולכן המדד המרכזי הוא אחוז הצדק בימי מחלוקת. מוצגים גם:</p>
       <ul>
         <li><b>כמה המודלים מסכימים:</b> כשרק 2 מתוך 5 צופים גשם — כמה פעמים באמת ירד? הנתון הזה מופיע גם בכרטיס התחזית אחרי שמריצים את החישוב למיקום.</li>
@@ -265,12 +311,6 @@
         <li><b>הגרמני והקנדי צופים גשם בפחות ימים ממה שיורד בפועל</b> (בכ־20%–35%). כשרק הם צופים יבש, זו הבטחה חלשה. האירופי, להפך, צופה גשם קצת יותר מדי בתחזית של אותו יום.</li>
       </ul>
       <p class="muted small">פרטי הבדיקה: סך יומי, סף 0.5 מ״מ, חודשי אוקטובר–אפריל בלבד, ותחזיות שפורסמו ביום עצמו ועד חמישה ימים לפני. באילת יש מעט מדי ימי גשם כדי לקבוע משהו. הקוד והתוצאות המלאות נמצאים במאגר, בתיקייה <code dir="ltr">research/</code>.</p>
-      <h3>התקנה בטלפון</h3>
-      <p>אפשר להוסיף את האתר למסך הבית, והוא ייפתח כמו אפליקציה, ישר ביישוב ששמרתם כ״פתיחה תמיד במקום הזה״.</p>
-      <ul>
-        <li><b>אנדרואיד (Chrome):</b> כפתור ״התקנה כאפליקציה״ בתחתית העמוד, או תפריט ⋮ ← ״הוספה למסך הבית״.</li>
-        <li><b>אייפון (Safari):</b> כפתור השיתוף ← ״הוספה למסך הבית״.</li>
-      </ul>
       <h3>מגבלות חשובות</h3>
       <ul>
         <li><b>״מה קרה בפועל״</b> מגיע ממד הגשם של השירות המטאורולוגי, כשיש תחנה עד 15 ק״מ ונתונים מלאים לשעות שבחרתם. אחרת הוא מגיע מ-ERA5, ניתוח חוזר של ECMWF ברזולוציה של קילומטרים רבים. גשם מקומי (מקלחת שנפלה רק על השכונה שלכם) עלול לא להופיע ב-ERA5. מקור ״ECMWF IFS analysis״ מדויק יותר במרחב אבל עלול להטות לטובת המודל האירופי. בבדיעבד אפשר להזין ידנית את הכמות שנמדדה.</li>
@@ -284,7 +324,6 @@
   </div>
 </main>
 
-<div class="foot"><button type="button" id="install-btn" class="btn ghost sm" hidden>📲 התקנה כאפליקציה</button></div>
 <footer class="foot muted small">הרעיון בהשראת <a href="https://rain-time-israel.base44.app/plan" rel="noopener" target="_blank">האתר של ניר קלקשטיין</a>, תודה לניר! · נתונים: <a href="https://open-meteo.com/" rel="noopener" target="_blank">Open-Meteo</a></footer>
 
 <script src="js/core.js"></script>

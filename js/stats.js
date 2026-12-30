@@ -20,14 +20,100 @@
     sc: { get he() { return 'ציון ממוצע · ' + R.SCORE_MODES[R.scoreMode()].he; }, fmt: v => Math.round(v * 100) + '%', max: 1, better: 'high' }
   };
 
+  const ratio = (a,b) => b ? Math.round(100*a/b)+'%' : '–';
+  const period = g => R.esc(R.ddmm(g.first)) + ' עד ' + R.esc(R.ddmm(g.last)) + ' · ' + Number(g.days) + ' ימים';
+  S.modelReport = function (g, field) {
+    if (!g?.n) return '<p>עדיין אין מספיק נתונים משותפים לטווח הזה.</p>';
+    const rows = g.scores.map((s,i) => {
+      const [h,m,f] = field === 'rain' ? [s.hit,s.miss,s.false] : s[field];
+      const name = R.CORE_MODELS[i]?.he || 'רוב המודלים';
+      return `<tr><th>${name}</th><td>${ratio(h,h+m)}</td><td>${ratio(f,h+f)}</td>
+        <td>${ratio(h,h+m+f)}</td><td>${Number(s.mae).toFixed(2)}</td></tr>`;
+    }).join('');
+    const vote = g.scores[5];
+    return `<p>${period(g)} · ${Number(g.n).toLocaleString('he-IL')} שעות תחנה</p>
+      <div class="scroll"><table class="htable"><thead><tr><th>מודל</th><th>זיהוי<br>גשם</th><th>אזעקות<br>שווא</th><th>ציון<br>CSI</th><th>שגיאה<br>במ״מ</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      <p class="muted small">זיהוי מתוך השעות הגשומות, אזעקות שווא מתוך תחזיות הגשם. ציון גבוה משקף יותר פגיעות ופחות החמצות ואזעקות שווא. השגיאה המוחלטת הממוצעת מחושבת בכל השעות. כמות הגשם בשורת הרוב היא החציון.</p>
+      ${field === 'rain' && g.starts && g.stops ? `<p>רוב המודלים זיהו בשעה הנכונה ${Number(vote.start)} מתוך ${Number(g.starts)} התחלות גשם ו־${Number(vote.stop)} מתוך ${Number(g.stops)} הפסקות.</p>` : ''}
+      <details><summary>מה קרה כשהמודלים הסכימו?</summary>
+        <p class="muted small">לפחות 0.1 מ״מ בשעה. תחנות ושעות סמוכות עשויות לתאר את אותו ממטר.</p>
+        ${g.votes.map(([w,n],k) => n ? `<div>${k} מתוך 5 צפו גשם · ירד ב־${ratio(w,n)} מ־${Number(n)} שעות תחנה</div>` : '').join('')}
+        <p class="muted small">חלוקה לפי קווי רוחב 31.5 ו־32.5. הבדיקה כוללת עד 90 יום. הבדיקה לפי מקום בהמשך הדף נפרדת ומשתמשת בארכיון ארוך יותר למודל האירופי.</p>
+      </details>`;
+  };
+
+  S.radarReport = function (r) {
+    if (!r?.gaps || !r.table) return '';
+    const g = r.gaps;
+    const line = (name,dry,n) => n ? `<p>${name} · ${Number(dry)} מתוך ${Number(n)} הפוגות נותרו יבשות.</p>` : '';
+    const pairs = [15,30,45,60].map(l => {
+      const a = r.table['adjusted-'+l];
+      return a?.n ? `<tr><th>${l} דק׳</th><td>${Number(a.n)}</td><td>${Number(a.base).toFixed(4)}</td><td>${Number(a.live).toFixed(4)}</td></tr>` : '';
+    }).join('');
+    return `<details><summary>אימות מכ״ם והפוגות · כל הארץ</summary>
+      <p>${period(r)} · ${Number(r.issues)} סריקות</p>
+      ${r.timing?.starts > 0 && r.timing.stops > 0 ? `<p>באותו צעד של חמש דקות זוהו ${Number(r.timing.start)} מתוך ${Number(r.timing.starts)} התחלות ו־${Number(r.timing.stop)} מתוך ${Number(r.timing.stops)} הפסקות. כל תחזית נבדקת בנפרד.</p>` : ''}
+      <p>בשחזור ההמלצה בזמן פרסום הסריקה נמצאו ${Number(g.offered)} הפוגות ליד התחנות. רק הפוגות עם כיסוי מלא נבדקו בכל מקור.</p>
+      ${line('סריקות מכ״ם',g.radarDry,g.radar)}${line('מדי גשם',g.gaugeDry,g.gauge)}
+      ${pairs ? `<p>שגיאת ההסתברות במקרים שבהם כיוון התנועה השפיע על התחזית. במדד ברייר ערך נמוך יותר טוב.</p>
+      <div class="scroll"><table class="htable"><thead><tr><th>טווח</th><th>בדיקות</th><th>בלי התאמה</th><th>עם התאמה</th></tr></thead><tbody>${pairs}</tbody></table></div>` : ''}
+      <p class="muted small">החלונות עשויים לחפוף. מכ״ם נבדק בסף 0.2 מ״מ לשעה. בתחנה נבדקו רק חלונות החופפים במדויק למדידות של עשר דקות, וכל כמות גשם נספרה.</p></details>`;
+  };
+  S.fitReport = function (group, width, threshold, zone) {
+    const fit = group?.fits?.[width+'-'+threshold];
+    if (!fit) return '<p>עדיין אין מספיק ימי גשם או מדידות משותפות לבדיקה בחלון הזה.</p>';
+    const brier = v => Number.isFinite(v) ? v.toFixed(4) : '–';
+    const delta = fit.raw > 0 ? Math.round(1000*(1-fit.score/fit.raw))/10 : null;
+    const method = fit.method === 'weighted' ? 'משקל נפרד לכל מודל' : 'מספר המודלים שצפו גשם';
+    const weights = fit.weights?.map((v,i) => R.CORE_MODELS[i].he+' '+Math.round(100*v)+'%').join(' · ');
+    const date = d => R.esc(String(d).split('-').reverse().join('.'));
+    const scope = {all:'כל הארץ',north:'צפון',center:'מרכז',south:'דרום'}[zone] || '';
+    const outcome = fit.enabled ? 'השגיאה ירדה ב־'+delta+'%' : 'השיטה לא עברה את תנאי ההפעלה';
+    return `<p><b>${scope} · ${outcome}</b><br>השיטה שנבחרה לבדיקה מבוססת על ${method}.</p>
+      <p class="small">בבדיקה הסופית מ־${date(fit.testFrom)} עד ${date(fit.testTo)} נבדקו ${Number(fit.n).toLocaleString('he-IL')} חלונות בתחנות, ובהם ${Number(fit.wetDays)} ימים שבהם הגשם הגיע לסף.</p>
+      <p class="small">שגיאת הסתברות (ברייר, נמוך יותר עדיף)<br>
+      הצבעה שווה · ${brier(fit.raw)}<br>כיול לפי מספר המודלים · ${brier(fit.frequency)}<br>כיול עם משקלים · ${brier(fit.weighted)}</p>
+      ${weights ? `<p class="muted small">משקלים יחסיים בשיטה המשוקללת בלבד · ${weights}. האחוזים מעוגלים.</p>` : ''}
+      <p class="muted small">למידה מ־${date(fit.trainFrom)} עד ${date(fit.trainTo)} על ${Number(fit.trainN).toLocaleString('he-IL')} חלונות. בחירת השיטה נעשתה ב־${Number(fit.tuneN).toLocaleString('he-IL')} חלונות מאוחרים יותר, לפני הבדיקה הסופית.
+      ${zone==='all' ? 'הסיכום הארצי משמש להשוואה. בתחזית משתמשים בכיול של האזור.' : ''}
+      ${width>1 ? 'החלונות מתחילים מחצות במרווחים קבועים. התחזית לכל שעה שוחזרה בנפרד, ולכן התוצאה משמשת להשוואה בלבד.' : 'הכיול חל על חמשת המודלים בלבד. אחוזי האנסמבל מחושבים בנפרד.'}</p>`;
+  };
+
+  S.refreshChecks = async function () {
+    const panel = R.$('#auto-checks');
+    if (!panel) return;
+    const draw = groups => {
+      const region = R.$('#check-region').value, select = R.$('#check-lead');
+      for (const option of select.options) {
+        option.hidden = option.disabled = !groups[region + '-' + option.value]?.n;
+      }
+      if (!groups[region + '-' + select.value]?.n) select.value = '1';
+      const group = groups[region + '-' + select.value];
+      R.$('#check-result').innerHTML = S.modelReport(group,R.$('#check-rain').value);
+      const result = R.$('#fit-result');
+      if (result) result.innerHTML = S.fitReport(group,+R.$('#fit-hours').value,+R.$('#fit-mm').value,region);
+    };
+    const groups = await R.checks.load();
+    if (!groups) return;
+    panel.hidden = false;
+    panel.onchange = () => draw(groups);
+    draw(groups);
+    try {
+      const radar = await R.fetchJSON('ims/radar/skill.json', {ttl: 1800000});
+      R.$('#check-radar').innerHTML = S.radarReport(radar);
+    } catch { /* report appears once there are mature forecasts */ }
+  };
+
   S.init = function () {
     R.$('#st-truth').innerHTML = R.TRUTH_SOURCES.map(t => `<option value="${t.id}">${R.esc(t.he)}</option>`).join('');
     R.$('#st-from-h').innerHTML = R.hourOptions(0, 23, 0);
     R.$('#st-to-h').innerHTML = R.hourOptions(1, 24, 24);
-    const end = R.addDays(R.todayStr(), -6);
+    const end = R.addDays(R.todayStr(), R.$('#st-truth').value === 'ims_gauge' ? -1 : -6);
     R.$('#st-start').value = R.addDays(end, -89); R.$('#st-end').value = end;
     R.$('#st-start').min = R.$('#st-end').min = DATA_START;
     R.$('#st-start').max = R.$('#st-end').max = R.addDays(R.todayStr(), -1);
+    R.$('#st-truth').addEventListener('change', syncPeriod);
     R.$('#st-period').addEventListener('change', syncPeriod);
     syncPeriod();
     R.$('#st-form').addEventListener('submit', e => { e.preventDefault(); run(); });
@@ -42,7 +128,7 @@
   };
 
   function syncPeriod() {
-    const v = R.$('#st-period').value, end = R.addDays(R.todayStr(), -6);
+    const v = R.$('#st-period').value, end = R.addDays(R.todayStr(), R.$('#st-truth').value === 'ims_gauge' ? -1 : -6);
     R.$('#st-custom').hidden = v !== 'custom';
     if (v === 'custom') return;
     if (WINTER_PERIODS.includes(v)) {
@@ -87,7 +173,7 @@
     try {
       const [prev, truthJ, gauge, imsL, gL, other] = await Promise.all([
         R.allSettled(ms.map((m, i) => [m.id, track(i, R.fetchJSON(R.api.previous(loc, m.id, start, lastDay, MAX_LEAD), { ttl: 36e5 }))])),
-        track(ms.length, R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 })),
+        track(ms.length, R.fetchJSON(R.api.archive(loc, start, lastDay, R.truthModel(truthId)), { ttl: 36e5 }).catch(e => { if (truthId === 'ims_gauge') return null; throw e; })),
         truthId === 'ims_gauge' ? R.ims.gauge(loc) : null,
         R.ims.leads(loc),
         R.google.leads(loc),
@@ -159,7 +245,7 @@
       return R.sumVals(ev, true).total;
     });
     const gaugeNote = truthId !== 'ims_gauge' ? '' : gauge
-      ? `״מה קרה בפועל״: ${gaugeDays} מתוך ${days.length} הימים לפי מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ, מקור: השירות המטאורולוגי), השאר לפי ERA5.`
+      ? `״מה קרה בפועל״: ${gaugeDays} מתוך ${days.length} הימים לפי מד הגשם של השמ״מ ב${gauge.st.he} (${Math.round(gauge.km)} ק״מ, מקור: השירות המטאורולוגי), בשאר הימים נעשה שימוש ב־ERA5 רק כשיש נתונים.`
       : '״מה קרה בפועל״: לפי ERA5, כי אין תחנה של השמ״מ עד 15 ק״מ או שאין עדיין נתונים.';
     const F = {}, FV = {};
     ms.forEach(m => {

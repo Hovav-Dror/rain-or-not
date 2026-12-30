@@ -8,6 +8,11 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
 ## Features
 
 **תחזית (Forecast)**
+- A shared link with coordinates takes priority over the saved home or last place.
+  With no place set, the site requests the current location and opens town search.
+  A denied or failed first fix leaves the picker open until a place is chosen.
+- If today's radar is missing or too old, the forecast offers a radar-only retry.
+  It also retries automatically while visible and when the connection returns.
 - Day buttons keep temperatures and the share of available ensemble members reaching
   the selected cumulative rain threshold (default 0.5 mm). This share is uncalibrated.
   The separate count in the explanation uses the main forecasts. For example, 36% of
@@ -28,7 +33,7 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
   uses the share of wet cells within a growing radius (base 2.5 km + 0.15 km a minute) to estimate rain probability.
   Changes in local radar direction can increase the growth rate by up to 50% for the first hour. As uncertainty grows,
   the intensity estimate blends the point value with the mean rate in wet cells. When the point is dry, those cells
-  supply the intensity if it rains. The bars fade as probability drops, and times past half an hour are worded as rough. Caveats under it come from the data: what the
+  supply the intensity if it rains. The bars fade as probability drops, and the estimated timing horizon varies from 15 to 45 minutes after the scan. Caveats under it come from the data: what the
   forecast of half an hour ago said for now here, how the forecasts did over the country in the last hour, scattered
   showers, rain on its way growing or dying out, and the radar against the nearest gauge (rain that may evaporate, or rain it misses).
   After the hour, four 15-minute bars (+75..+120) and a sentence for the second hour: from the radar's own extrapolation
@@ -130,14 +135,14 @@ Deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main
   capped at 50%. With only 30 minutes of evidence the adjustment is halved. Missing recent evidence keeps the
   original forecast. These are provisional settings. Verification logs score the underlying advection grids.
   Cron: `*/5 * * * * cd $HOME/weather-ims && python3 radar-collect.py >> radar.log 2>&1`
-  Verification: each run keeps the 10/20/30/45/60-minute leads of its forecast (`raw/radar-fc/`, 2 hours) and scores the
+  Verification: each run keeps the 10/20/30/45/60/90/120-minute leads of its forecast (`raw/radar-fc/`, 3 hours) and scores the
   forecasts made that long before the newest frame against it, over central and southern Israel with the coast, beside
   persistence (the old frame as the forecast). One line per frame with rain goes to `public/radar/verify/<month>.jsonl`
   (hit/miss/false-alarm counts and Fractions Skill Score sums at ~12 and ~26 km, at 0.2 and 1 mm/h).
   `python3 radar-collect.py report [days]` prints the scores by lead, split into scattered and widespread rain.
   The extrapolation runs two hours; now.json has the first every 5 minutes (`fc`) and the second every 15 (`fc2`).
   now.json also carries `hind` (the forecast made 30 minutes ago for the newest frame) and `skill` (FSS of the
-  30- and 60-minute forecasts over the last hour, with the usual bar of 0.5 + wet/2), for the caveats.
+  30-, 45-, 60- and 120-minute forecasts over the last hour, with the usual bar of 0.5 + wet/2), for the caveats.
   The `obs` run also writes `public/grid/gauges.json` (the last 48 hours at every gauge), drawn over past hours on the map.
   The map runs hour by hour from the past into the forecast, coloured by mm per hour like the forecast tab
   (a total in mm is a second mode).
@@ -171,7 +176,76 @@ Inspired by [Nir Kalkstein's site](https://rain-time-israel.base44.app/plan).
 - Previous-runs data starts around early 2024; some models (ARPEGE) have shorter range.
 - Open-Meteo free tier is for non-commercial use (~10k calls/day).
 
+## Automatic rain verification
+
+The collector server uses Python 3 with NumPy and Node 20. Install the three
+entries from `server/skill.cron` once alongside the existing jobs, with the same account
+and local timezone. The replay uses the active site's `js/core.js` via `WEATHER_CORE`.
+All three jobs honour `IMS_DATA`. The live site works without either report.
+
+- At 04:12, `model_skill.py` refreshes the three most recent complete calendar days
+  from Open-Meteo Previous Runs. Use `--days 7` to seed a week or `--offline` to
+  regenerate the report without network access. It stores matched station hours in
+  `raw/model-checks/` and publishes up to 90 days in `public/model-skill.json`.
+  The five live models (including 9 km IFS) must all report a value for the same
+  hour at the same lead (24, 48, 72 or 120 hours). UTC ending hours are matched
+  to UTC hour starts and grouped by Jerusalem date. Missing hours break runs.
+  Gauge totals inherit the hourly collector's partial-coverage rules. Scores include
+  CSI at 0.1, 1 and 5 mm, absolute error and exact starts/stops at 0.1 mm. Groups
+  cover the country, latitude bands split at 31.5 and 32.5, and meteorological seasons.
+  Each station hour is one comparison. Nearby hours and gauges are correlated.
+- The daily report also fits a separate calibration over up to 540 days of matching
+  season (October–April or May–September). Keep `rain_calibration.py` alongside
+  `model_skill.py`. Use the latter's `collect(root, start, end)` to seed earlier
+  dates in small batches, then run `--offline`. The initial training archive covers
+  December 2025 through March 2026. Each comparison uses all five forecasts and
+  gauge readings for a complete local window of 1, 3, 6, 12 or 24 hours. Windows
+  start at midnight and repeat without overlap. Clock-change days are excluded.
+  The accumulated thresholds are 0.1, 0.5, 1, 2 and 5 mm.
+- Train on days 67–540 before publication, select on days 35–60 and confirm on
+  days 1–28. Leave six days between sets for forecast lead time. Require 10, 5 and
+  7 wet days respectively and at least 2,000 station hours (100 windows minimum)
+  in each set. Smooth observed frequencies with 100 pseudo-observations at the
+  original vote fraction. A vote count needs 100 training windows. Select a
+  nonnegative logistic model only if it beats frequency calibration by over 2%
+  on the selection set and require it to beat frequency again on confirmation.
+  Either choice must reduce Brier score by over 2% against the raw vote on both
+  later sets. The final period serves as an activation check.
+- The regional estimate appears under the forecast explanation within three hours
+  of a verified lead. Only the hourly 0.1 mm fallback uses it when fewer than 20
+  ensemble members are available. Reports over three days old and incomplete or
+  custom model sets are skipped. Multi-hour comparisons combine separate hourly
+  forecasts at equal lead, so they are indicative only. Daily and ensemble
+  percentages stay unchanged.
+- At 00:09, 06:09, 12:09 and 18:09, `ensemble_archive.py` privately saves eight
+  days of member precipitation at gauge locations in `raw/ensemble-runs/`.
+  Each snapshot records availability times and missing products. The collector
+  skips an existing hour and stops below 1 GiB free.
+- Each radar run keeps the first issue per scan privately in `raw/rain-replay/frames.db`
+  for up to 30 days or 512 MiB of compressed records. New writes stop below 1 GiB free.
+  A scan includes the winds available at issue. Three consecutive ten-minute readings
+  at 5 km/h or above are required. Within 15 km a change of 30 degrees or 10 km/h,
+  or direction dispersion of 30 degrees, flags timing uncertainty. Readings 30–60
+  minutes old need corroborating radar changes. Older readings are ignored.
+- Timing is provisional. Scattered, rapidly changing or poorly predicted rain and
+  variable motion shorten the timing horizon to 15 minutes and limit the gap search
+  to the first 30 minutes. Broad steady rain with sufficient recent verification
+  can extend timing to 45 minutes. The default is 30. Surface wind does not steer radar.
+- At 01:12, 07:12, 13:12 and 19:12, `radar_skill.py` replays today and yesterday at
+  gauge sites with `radar_skill.js`. It waits one hour per scan, skips elapsed
+  forecast steps and compares the original radius, directional adjustment and a
+  wider experimental wind adjustment on identical observed cells. The report
+  `public/radar/skill.json` contains 30-day Brier scores, intensity errors on wet
+  cells, timing counts and simulated departure outcomes. Each source must cover
+  the full proposed gap. The gauge comparison requires ten-minute alignment.
+  No user journeys or locations are collected.
+
 ## Tests
+Run `python3 -B test/rain-archive.py`, `python3 -B test/model-skill.py`,
+`python3 -B test/calibration.py`, `python3 -B test/ensemble-archive.py`,
+`python3 -B test/radar-publication.py`, `node test/rain-skill.test.js`,
+`node test/forecast-calibration.test.js` and `node test/skill-panel.test.js` for the offline verification checks.
+`node test/first-visit.test.js` exercises startup, location permissions, town selection and radar recovery offline in Node.
 `node test/run.js <outdir>` drives the app in headless Chromium against mocked Open-Meteo responses (`test/mock.js`) and saves screenshots.
 `node test/hours.test.js` checks the hour conventions without a browser: rain is the total of the hour ending at its time stamp (Open-Meteo, IMS gauges), temperature is read at its time stamp.
 `python3 test/radar-stability.py` and `node test/radar-stability.test.js` check radar direction, forecast spread and missing history.

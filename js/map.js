@@ -56,13 +56,26 @@
       const small = e.target.closest('.mapgrid .mapp');
       const p = e.target.closest('[data-period]'), s = e.target.closest('[data-step]'), md = e.target.closest('[data-mode]'),
         go = e.target.closest('[data-go]'),
-        v = e.target.closest('[data-view]') || (small && { dataset: { view: small.querySelector('canvas').dataset.k } });
-      if (v) { view = v.dataset.view; store(VIEW_KEY, view); if (view === 'radar') rIdx = radar.past.length - 1; render(); }
+        button = e.target.closest('[data-view]');
+      if (button || small) {
+        // Keep the selector in place when switching between maps of different heights.
+        const top = button?.getBoundingClientRect().top;
+        view = button ? button.dataset.view : small.querySelector('canvas').dataset.k;
+        store(VIEW_KEY, view);
+        if (view === 'radar') rIdx = radar.past.length - 1;
+        render();
+        if (button) {
+          const selected = R.$('.map-views [aria-pressed="true"]');
+          window.scrollBy(0, selected.getBoundingClientRect().top - top);
+          selected.focus({ preventScroll: true });
+        }
+        return;
+      }
       const rs = e.target.closest('[data-rstep]'), rg = e.target.closest('[data-rgo]');
       if (rg && rg.dataset.rgo === 'country') { local = false; render(); }
       if (rg && rg.dataset.rgo === 'local') {
         local = true; camera = null;
-        if (street) street.map.setView(locationPoint(), localZoom(), { animate: false });
+        if (street) street.map.setView(locationPoint(), localZoom(street.map), { animate: false });
         else render();
       }
       if (rs) { stopR(); rIdx = Math.max(0, Math.min(rFrames().length - 1, rIdx + +rs.dataset.rstep)); drawRadar(); }
@@ -90,6 +103,7 @@
      days, so the files are fetched again once they are older than FRESH. The old maps stay on screen meanwhile. */
   const FRESH = 15 * 60e3;
   M.show = async function () {
+    if (!R.state.loc) return;
     const out = R.$('#map-out');
     if (data) { render(); refreshRadar(); }
     if ((data && Date.now() - data.at < FRESH) || loading) return;
@@ -202,10 +216,10 @@
         <div class="map-axis" aria-hidden="true"><i style="width:${nowPct()}%"></i><b style="inset-inline-start:${nowPct()}%"></b>
           <span>מה ירד</span><span>תחזית</span></div>
       </div>
-      ${viewChips()}
       ${view === 'all' ? `<div class="mapgrid">${data.models.map((x, k) => fig(k, `<b>${R.esc(x.m.he)}</b> <small>${R.esc(x.m.code)}</small>`)).join('')}
         ${fig('agree', `<b>כמה מסכימים</b> <small>${agreeText()}</small>`, 'agree')}</div>`
         : `<div class="mapone">${fig(view, caption(view), view === 'agree' ? 'agree' : '')}</div>`}
+      ${viewChips()}
       ${legend()}
       ${view === 'agree' || view === 'all' ? `<div class="legend map-legend"><span class="muted">כמה מודלים צופים גשם:</span>${AGREE.slice(1).map((c, i) =>
         `<span><i style="background:${c}"></i>${i + 1}</span>`).join('')}</div>` : ''}
@@ -253,11 +267,16 @@
         : k === 'median' ? grids[0].map((_, i) => median(grids.map(g => g[i])))
         : grids[+k];
       const one = cv.closest('.mapone');
-      if (one) {  // one map: as large as fits on the screen, without scrolling past it
-        cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';
-      }
+      if (one) fitCountryMap(cv, one);
       paint(cv, vals, k === 'agree', one && k !== 'agree' ? gv : []);
     });
+  }
+
+  function fitCountryMap(cv, container) {
+    // Leave room for the sticky tabs, time controls, caption and figure padding.
+    const above = cv.getBoundingClientRect().top - R.$('#map-out .map-time').getBoundingClientRect().top;
+    const height = window.innerHeight - R.$('.tabs').offsetHeight - above - 20;
+    cv.style.width = Math.round(Math.min(container.clientWidth - 14, 460, Math.max(140, height * ASPECT))) + 'px';
   }
 
   function color(v, agree, solid) {
@@ -362,12 +381,20 @@
     });
   }
   const locationPoint = () => [R.state.loc.lat, R.state.loc.lon];
-  const localZoom = () => window.innerWidth < 600 ? 12 : 13;
+  function localZoom(map) {
+    // Use the latest observation only. Playback and slider changes never move the map.
+    const point = locationPoint(), latest = radar.past[radar.past.length - 1];
+    const nearby = [15, 25, 35].find(km =>
+      R.radar.disc(radar, latest, ...point, km).some(level => R.radar.rate(radar, level) >= RATE[0][0]));
+    // Keep 5 km beyond the rain and fall back to a regional view on dry days.
+    const radiusKm = nearby ? nearby + 5 : 20;
+    return map.getBoundsZoom(L.latLng(point).toBounds(radiusKm * 2000));
+  }
   function openStreetRadar() {
     const { n, s, w, e } = radar.grid, bounds = [[s, w], [n, e]];
     const point = locationPoint();
-    const map = L.map('street-radar', { maxZoom: 15, minZoom: 6, attributionControl: false })
-      .setView(camera ? camera.center : point, camera ? camera.zoom : localZoom());
+    const map = L.map('street-radar', { maxZoom: 15, minZoom: 6, zoomSnap: .25, attributionControl: false });
+    map.setView(camera ? camera.center : point, camera ? camera.zoom : localZoom(map));
     map.on('moveend', () => { camera = { center: map.getCenter(), zoom: map.getZoom() }; });
     L.control.attribution({ prefix: false }).addTo(map);
     L.control.scale({ imperial: false }).addTo(map);
@@ -416,6 +443,12 @@
     const nearby = local && window.L && covered;
     const fr = rFrames(), ni = radar.past.length - 1, pct = ni / Math.max(1, fr.length - 1) * 100;
     R.$('#map-out').innerHTML = `
+      ${window.L && covered ? `
+        <div class="map-ctl">
+          <button class="chip${nearby ? ' on' : ''}" data-rgo="local">◎ מרכז על ${R.esc(R.state.loc.name)}</button>
+          <button class="chip${nearby ? '' : ' on'}" data-rgo="country">כל הארץ</button>
+          <span class="muted small">כל תא מכ״ם מכסה כ־2.5 × 2.5 ק״מ</span>
+        </div>` : covered ? '' : '<p class="small">המיקום שנבחר מחוץ לטווח המכ״ם. מוצגת מפת כל הארץ.</p>'}
       <div class="map-ctl"><span class="muted small">שעה אחורה ו${R.radar.longOk(radar) ? 'שעתיים קדימה (השעה השנייה כל רבע שעה)' : 'שעה קדימה, כל 5 דקות'}</span>
         <button type="button" class="chip" data-rgo="now">עכשיו</button></div>
       <div class="map-time">
@@ -429,16 +462,10 @@
         <div class="map-axis" aria-hidden="true"><i style="width:${pct}%"></i><b style="inset-inline-start:${pct}%"></b>
           <span>המכ״ם</span><span>הערכה</span></div>
       </div>
-      ${viewChips()}
-      ${window.L && covered ? `
-        <div class="map-ctl">
-          <button class="chip${nearby ? ' on' : ''}" data-rgo="local">◎ מרכז על ${R.esc(R.state.loc.name)}</button>
-          <button class="chip${nearby ? '' : ' on'}" data-rgo="country">כל הארץ</button>
-          <span class="muted small">כל תא מכ״ם מכסה כ־2.5 × 2.5 ק״מ</span>
-        </div>` : covered ? '' : '<p class="small">המיקום שנבחר מחוץ לטווח המכ״ם. מוצגת מפת כל הארץ.</p>'}
-      ${nearby ? `<div id="street-radar" dir="ltr" role="region" aria-label="מפת גשם מקומית"></div>
-        <div id="street-warning" class="small" hidden>חלק ממפת הרחובות לא נטען. אפשר לעבור למפת כל הארץ.</div>` :
+      ${nearby ? `<div id="street-radar" dir="ltr" role="region" aria-label="מפת גשם מקומית"></div>` :
         `<div class="mapone">${fig('radar', '<b>מכ״ם הגשם</b> <small>השירות המטאורולוגי</small>')}</div>`}
+      ${viewChips()}
+      ${nearby ? '<div id="street-warning" class="small" hidden>חלק ממפת הרחובות לא נטען. אפשר לעבור למפת כל הארץ.</div>' : ''}
       <div class="legend map-legend"><span class="muted">מ״מ לשעה:</span>${RATE.map(([v, , t], i) =>
         `<span><i style="background:${rateCols[i]}"></i>${t} <small class="muted" dir="ltr">${RATE[i + 1] ? v + '–' + RATE[i + 1][0] : v + '+'}</small></span>`).join('')}</div>
       <p class="muted small">עד ${R.esc(radar.time.slice(11))}: מכ״ם הגשם של השירות המטאורולוגי, כל 5 דקות, ברשת של כ-2.5 ק״מ.
@@ -462,8 +489,7 @@
     }
     if (street) { paintStreetRadar(cur); return; }
     const cv = R.$('#map-out canvas'); if (!cv) return;
-    const one = cv.closest('.mapone');
-    cv.style.width = Math.round(Math.min(one.clientWidth, 460, Math.max(220, (window.innerHeight - 220) * ASPECT))) + 'px';
+    fitCountryMap(cv, cv.closest('.mapone'));
     const G = radar.grid, u = R.radar.cells(cur.f), m = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
     const mn = m(G.n), ms = m(G.s);
     const lead = cur.lead;

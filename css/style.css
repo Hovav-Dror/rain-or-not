@@ -46,6 +46,7 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .note{background:#2a2410;border:1px solid #5b4a12;color:#fde68a;padding:10px 14px;border-radius:12px;font-size:14px;margin:0 0 14px}
 
 /* location */
+#skip-location{margin-block:0 8px}
 .loc-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .search{position:relative;flex:1 1 280px}
 .search svg{position:absolute;right:14px;top:50%;width:16px;height:16px;transform:translateY(-50%);fill:none;stroke:var(--mute);stroke-width:2}
@@ -66,6 +67,9 @@ h1,h2,h3{margin:0;letter-spacing:-.01em}
 .dgood{color:#4ade80}.dok{color:var(--warn)}.dbad{color:#f87171}
 .starnote{margin:0;padding:8px 18px 10px;background:var(--bg2)}
 .foot{text-align:center;padding:4px 16px 32px}
+#install-help{display:block;white-space:nowrap;margin:10px auto 0;color:#93c5fd}
+#install-guide li + li{margin-top:10px}
+@media(max-width:700px){#install-help{margin:0}}
 .hview{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:0 18px 10px}
 .settings{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
 .settings summary{cursor:pointer;color:var(--mute);font-size:14px}
@@ -307,9 +311,10 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 .mapp canvas{display:block;width:100%;border-radius:8px}
 .mapp.agree{border-color:#2d5bb8}
 .map-legend i{width:14px}
-.map-views{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.map-views{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
 .mapone{display:flex;justify-content:center}
 .mapgrid .mapp{cursor:zoom-in}
+.mapgrid canvas{margin:auto;max-width:max(60px,calc((100vh - 320px) * .225))}
 .mapgrid .mapp:hover{border-color:var(--line2)}
 .mapone .mapp canvas{margin:0 auto}
 @media (max-width:700px){.mapgrid{grid-template-columns:repeat(3,1fr);gap:6px}.mapp{padding:4px}.mapp figcaption{font-size:12px}}
@@ -543,6 +548,8 @@ svg.wx{display:block;flex:none}
 .ptable .gcol small{font-size:11px}
 .hgrid .hr>i.gx{opacity:.85;outline:1px dashed var(--line2);outline-offset:-1px}
 /* rain radar: the next hour, in the today card */
+.radar-missing{display:flex;align-items:center;justify-content:center;gap:8px;margin-block:6px;color:var(--mute)}
+.radar-missing button{flex:none}
 .radarb{margin:8px 0 6px;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;font-size:14px;display:flex;flex-direction:column;gap:4px}
 .radarb .rain-strip.inspecting::after{white-space:pre-line;text-wrap:balance;width:100%}
 @container (max-width:300px){.radarb .rain-strip.inspecting::after{font-size:12px;padding-inline:4px}}

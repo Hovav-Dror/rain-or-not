@@ -20,7 +20,7 @@ async function check(browser, width) {
       fc: [1, 5, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0], chance: [1, 0.8, 0.1, 0.4, 0, 0, 0, 0, 0, 0, 0, 0]
     });
   }, { once: true }));
-  await page.goto('file://' + path.resolve(__dirname, '../index.html'));
+  await page.goto('file://' + path.resolve(__dirname, '../index.html') + '?lat=31.89&lon=34.81');
   const radar = page.locator('.radarb .rain-strip');
   const day = page.locator('.daystrip .rain-strip').first();
   const key = page.locator('.rain-key');

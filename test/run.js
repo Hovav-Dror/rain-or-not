@@ -19,7 +19,7 @@ require('fs').mkdirSync(OUT, { recursive: true });
     return route.abort();
   });
   const base = 'file://' + path.resolve(__dirname, '../index.html');
-  await page.goto(base);
+  await page.goto(base + '?lat=31.89&lon=34.81');
   await page.waitForSelector('.wcard', { timeout: 8000 });
   await page.click('#add-win');
   await page.waitForTimeout(300);

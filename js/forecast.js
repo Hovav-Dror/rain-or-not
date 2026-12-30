@@ -53,6 +53,7 @@
     });
     R.$('#fc-refresh').addEventListener('click', () => R.state.loc.live ? R.locate(true) : load(true));
     R.$('#fc-out').addEventListener('click', e => {
+      if (e.target.closest('[data-retry-radar]')) { refreshRadar(true); return; }
       const nd = e.target.closest('[data-next]');
       if (nd) { dayIdx = Math.min(NDAYS - 1, +nd.dataset.next); renderDays(); renderResults(); R.syncURL(); R.$('#fc-days').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       const sh = e.target.closest('[data-shift]');
@@ -72,23 +73,34 @@
       invalidate();
       if (R.currentTab === 'forecast') load(force);
     });
-    const refresh = () => {
-      if (document.visibilityState !== 'visible' || R.currentTab !== 'forecast' || !data || loading || R.locating) return;
-      if (mode === 'days' && !dayIdx && data.radar && data.shownSlot !== radarSlot(data.radar)) renderResults();
-      if (Date.now() - (data.radarAt || data.ts) >= 4 * 60e3 && mode === 'days' && dayIdx === 0) {
-        const id = generation;
-        R.radar.at(R.state.loc).then(rd => {
-          if (id !== generation || !data || R.currentTab !== 'forecast') return;
-          data.radar = rd;
-          data.radarAt = Date.now();
-          renderResults();
-        }).catch(() => {});
-      }
-    };
-    document.addEventListener('visibilitychange', refresh);
-    setInterval(refresh, 30e3);
+    document.addEventListener('visibilitychange', () => refreshRadar(!data?.radar));
+    window.addEventListener('online', () => refreshRadar(!data?.radar));
+    setInterval(refreshRadar, 30e3);
     pruneTrend();
   };
+
+  async function refreshRadar(force = false) {
+    if (document.visibilityState !== 'visible' || R.currentTab !== 'forecast' || !data || loading ||
+        R.locating || data.radarPending || mode !== 'days' || dayIdx !== 0) return;
+    // Retry a missing first scan promptly, then resume the regular cadence.
+    const delay = !data.radar && !data.radarAt ? 30e3 : 4 * 60e3;
+    if (!force && Date.now() - (data.radarAt || data.ts) < delay) {
+      // A five-minute boundary can pass between requests for a new scan.
+      if (data.radar && data.shownSlot !== radarSlot(data.radar)) renderResults();
+      return;
+    }
+    const id = generation;
+    data.radarPending = true;
+    const button = R.$('[data-retry-radar]');
+    if (button) { button.disabled = true; button.textContent = 'טוען…'; }
+    const rd = await R.radar.at(R.state.loc, RADAR_WET, true).catch(() => null);
+    if (id !== generation) return;
+    data.radarPending = false;
+    data.radarAt = Date.now();
+    // A failed refresh need not discard a still-fresh scan. renderResults checks its age.
+    if (rd) data.radar = rd;
+    if (R.currentTab === 'forecast' && mode === 'days' && !dayIdx) renderResults();
+  }
 
   function renderDays() {
     const chips = Array.from({ length: NDAYS }, (_, i) => {
@@ -230,11 +242,20 @@
     out.innerHTML = R.loading('מושך תחזיות מ-' + R.activeModels().length + ' מודלים…');
     const opt = { force: !!force };
     const p = (async () => {
-      const radarRequest = R.radar.at(loc).catch(() => null).then(rd => {
+      const radarRequest = R.radar.at(loc, RADAR_WET, !!force).catch(() => null).then(rd => {
         if (id === generation && rd && mode === 'days' && !dayIdx) {
           out.innerHTML = departure(rd) + out.innerHTML;
         }
         return rd;
+      });
+      // Optional verification should not delay the initial forecast.
+      let checks = null;
+      R.checks.load().then(result => {
+        checks = result;
+        if (result && id === generation && data?.generation === id) {
+          data.checks = result;
+          renderResults(false);
+        }
       });
       const [models, ens, ctx, ims, gauge, warns, google, radar] = await Promise.all([
         R.allSettled(R.activeModels().map(m => [m.id, R.fetchJSON(R.api.forecast(loc, m.fc || m.id), opt)])),
@@ -247,7 +268,7 @@
         radarRequest
       ]);
       if (id !== generation || R.locKey(R.state.loc) + '|' + modelsKey() !== key) return;
-      data = { models, ens, ctx, ims, gauge, warns, google, radar, at: R.nowTime(), ts: Date.now() };
+      data = { models, ens, ctx, ims, gauge, warns, google, radar, checks, generation:id, at: R.nowTime(), ts: Date.now() };
       loadedFor = key;
       renderResults(!!force);
     })();
@@ -317,7 +338,12 @@
       if (vals.length < 20) { vals = rows.map(r => r.vals[i]).filter(x => x != null); src = 'models'; }
       if (!vals.length) return { p: null, typ: null, peak: null, src };
       const wet = vals.filter(x => x >= NOT_DRY);
-      return { p: Math.round(100 * wet.length / vals.length), typ: wet.length ? R.median(wet) : 0,
+      const votes = rows.filter(r => r.vals[i] >= NOT_DRY).length;
+      const full = rows.length === 5 && rows.every((r,k) => r.m?.id === R.CORE_MODELS[k].id && Number.isFinite(r.vals[i]) && r.vals[i] >= 0);
+      const mask = rows.reduce((m,r,k) => r.vals[i] >= NOT_DRY ? m | (1<<k) : m,0);
+      const check = full && data.checks ? R.checks.hourly(data.checks,R.state.loc,w.date,h,votes,data.ts,mask) : null;
+      const calibrated = src === 'models' && check?.adjusted != null;
+      return { p: calibrated ? check.adjusted : Math.round(100 * wet.length / vals.length), calibrated, check, typ: wet.length ? R.median(wet) : 0,
         peak: wet.length ? (src === 'ens' ? quant(wet, 0.9) : Math.max(...wet)) : 0, src, n: vals.length };
     });
   }
@@ -592,17 +618,38 @@
     const skies = stats.map((_, i) => sky(w.date, w.from + i));
     const clouds = skies.some(s => s.cloud != null);
     const feels = medA.some(t => t != null);
-    const body = stats.map(({ p }, i) => {
+    const body = stats.map(({ p, calibrated }, i) => {
       const s = skies[i];
       return `<tr><th>${R.hh(w.from + i)}</th><td class="wxc">${R.wxIcon({ ...s, p, mm: 0 })}</td>
         <td dir="ltr"><b>${R.fmtT(medT[i])}</b></td>${feels ? `<td dir="ltr">${R.fmtT(medA[i])}</td>` : ''}
-        ${clouds ? `<td>${s.cloud == null ? '–' : Math.round(s.cloud) + '%'}</td>` : ''}<td class="muted">${p}%</td>${wind(w.from + i)}${uv(w.from + i)}</tr>`;
+        ${clouds ? `<td>${s.cloud == null ? '–' : Math.round(s.cloud) + '%'}</td>` : ''}<td class="muted">${p == null ? '–' : p+'%'}${calibrated ? '†' : ''}</td>${wind(w.from + i)}${uv(w.from + i)}</tr>`;
     }).join('');
     const cols = '<colgroup class="hour-cols dry-cols"><col class="time-col"><col class="icon-col">' +
       (feels ? '<col class="degree-col"><col class="degree-col">' : '<col class="temp-col">') +
       (clouds ? '<col class="mm-col">' : '') + '<col class="prob-col"><col class="wind-col"><col></colgroup>';
     return `<div class="scroll"><table class="ptable">${cols}<thead><tr><th>שעה</th><th></th><th>טמפ׳</th>
-      ${feels ? '<th>מורגש</th>' : ''}${clouds ? '<th>עננות</th>' : ''}<th class="chance">סיכוי לגשם</th>${windHeading}${uvHeading}</tr></thead><tbody>${body}</tbody></table></div>`;
+      ${feels ? '<th>מורגש</th>' : ''}${clouds ? '<th>עננות</th>' : ''}<th class="chance">סיכוי לגשם</th>${windHeading}${uvHeading}</tr></thead><tbody>${body}</tbody></table></div>` +
+      (stats.some(x => x.calibrated) ? '<p class="muted small">† סיכוי לפי המודלים, מכויל לפי מדידות באזור.</p>' : '');
+  }
+
+  function intervalEvidence(w, rows, threshold) {
+    const fit = R.checks.interval(data.checks,R.state.loc,w,threshold,rows,data.ts);
+    if (!fit || (fit.width === 1 && threshold === NOT_DRY)) return '';
+    const text = fit.width === 1 ? 'הערכת המודלים לאחר כיול' : 'אומדן השוואתי לפי נתוני עבר';
+    const note = fit.width > 1 ? ' בחישוב ההיסטורי לכל שעה תחזית נפרדת באותו טווח מראש. אחוז האנסמבל לחלון כולו מחושב בנפרד.' : '';
+    return `<p class="vote-note">${text} · <b>${fit.p}%</b> ללפחות ${R.fmtMM(threshold)} מ״מ ב־${fit.width === 1 ? 'שעה' : fit.width+' שעות'}.${note}</p>`;
+  }
+
+  function hourlyEvidence(w, stats) {
+    const lines = stats.map(({check:c,calibrated},i) => {
+      if (!c) return '';
+      const area = {north:'בצפון',center:'במרכז',south:'בדרום'}[c.zone];
+      return `<li>${R.hh(w.from+i)} · ${c.votes} מ־5 צופים גשם. ${area} ירד גשם ב־${c.observed}% מ־${c.n} שעות תחנה דומות בטווח של כ־${c.lead*24} שעות${c.adjusted == null ? '' : ' · לאחר כיול המודלים <b>'+c.adjusted+'%</b>' + (calibrated ? ' (בטבלה)' : '')}.</li>`;
+    }).filter(Boolean);
+    if (!lines.length) return '';
+    return `<details><summary>מתי הסכמת המודלים התממשה באזור?</summary>
+      <p class="muted small">השוואה לפי מספר המודלים שצפו לפחות 0.1 מ״מ בשעה, בטווחים דומים. השעות נספרות בנפרד בכל תחנה. הכיול מבוסס על תקופת למידה מוקדמת יותר. כשיש מספיק ריצות אנסמבל, הסיכוי בטבלה הוא של האנסמבל.</p>
+      <ul class="small">${lines.join('')}</ul></details>`;
   }
 
   /** The table under the sentence: for each hour the chance it isn't dry, typical and peak rain, temperature. */
@@ -618,15 +665,15 @@
       const amt = x.p == null ? '–' : x.p < 5 ? '<span class="muted">–</span>'
         : `<b class="c-${R.iClass(x.typ)}">${R.fmtMM(x.typ)}</b><span class="sl"> / </span><span class="c-${R.iClass(x.peak)}">${R.fmtMM(x.peak)}</span>`;
       return `<tr><th>${R.hh(w.from + i)}</th><td class="wxc">${icon}</td>` +
-        `<td>${rainChance(x.p)}</td>` +
+        `<td>${rainChance(x.p, x.calibrated)}</td>` +
         `<td class="amount">${amt}</td><td class="tmp"><span dir="ltr">${R.fmtT(medT[i])}</span><span class="sl"><span class="pp"> (</span><span dir="ltr">${R.fmtT(medA[i])}</span><span class="pp">)</span></span></td>` +
         (showG ? `<td class="gcol">${gc[i] == null ? '–' : `${Math.round(gc[i])}%${gr != null && gr >= 0.05 ? `<small class="c-${R.iClass(gr)}"> ${R.fmtMM(gr)}</small>` : ''}`}</td>` : '') +
         `${wind(w.from + i)}${uv(w.from + i)}</tr>`;
     }).join('');
     return `<div class="scroll"><table class="ptable">${hourColumns(false, false, showG)}<thead><tr><th>שעה</th><th></th><th><span class="p1">סיכוי שלא יהיה יבש</span><span class="p2">סיכוי<br>לגשם</span></th><th><span class="p1">אופייני / שיא</span><span class="p2">מ״מ</span><br><small><span class="p1">מ״מ בשעה</span><span class="p2">אופייני/<wbr>שיא</span></small></th><th>טמפ׳<br><small>(מורגש)</small></th>${showG ? '<th class="gcol">גוגל<br><small>סיכוי · מ״מ</small></th>' : ''}${windHeading}${uvHeading}</tr></thead><tbody>${rows}</tbody></table></div>` +
-      `<p class="muted small plegend">${anyEns
+      `<p class="muted small plegend">${st.some(x => x.calibrated) ? '† הסיכוי הותאם לתוצאות שנמדדו באזור כשאין מספיק ריצות אנסמבל. ' : ''}${anyEns
         ? `לפי ${st.find(x => x.src === 'ens').n} ריצות אנסמבל. "אופייני" הוא החציון של הריצות שבהן יורד גשם באותה שעה, ו"שיא" הוא מה שריצה אחת מכל עשר כאלה צופה או יותר. האנסמבל האירופי והאמריקאי נותנים סכום ל-3 שעות, שמחולק שווה בין השעות.`
-        : 'לפי המודלים (האנסמבלים לא זמינים): הסיכוי הוא כמה מהמודלים צופים גשם, "שיא" הוא המודל הגשום ביותר.'}` +
+        : 'לפי המודלים (האנסמבלים לא זמינים): הסיכוי הראשוני הוא שיעור המודלים שצופים גשם, "שיא" הוא המודל הגשום ביותר.'}` +
       ` האייקון: הגשם לפי הסיכוי והכמות בשורה, השמיים לפי כיסוי העננים.` +
       (showG ? ` עמודת גוגל: הסיכוי והכמות של Google Weather ל${R.esc(G.place.name)}, מתעדכנים כל 3 שעות. היא לא נכללת בחישוב שלנו.` : '') + `</p>`;
   }
@@ -777,32 +824,21 @@
 
   /** Today only: the next hour from the rain radar (server/radar-collect.py), when fresh. */
   const RADAR_WET = 0.2;   // mm/h: the radar's lightest steps (0.1) are often a few drops, or noise
-  const LIKELY = 0.5, MAYBE = 0.25, SURE_MIN = 30;   // chance bars; minutes ahead up to which a time is given flatly
+  const LIKELY = 0.5, MAYBE = 0.25;
   const DIRS = ['צפונה', 'לצפון-מזרח', 'מזרחה', 'לדרום-מזרח', 'דרומה', 'לדרום-מערב', 'מערבה', 'לצפון-מערב'];
   // Compare consecutive five-minute slots still ahead of the user, not the radar frame.
   function departure(rd) {
     if (!rd || !rd.time || !rd.step || !rd.chance?.length) return '';
     const age = (Date.now() - R.radar.utc(rd.time)) / 60000;
-    if (!(age >= -1 && age <= 20)) return '';
-    const risk = rd.chance, dt = rd.step, first = Math.max(0, Math.floor(age / dt));
-    if (!risk.every(Number.isFinite) || first >= risk.length) return '';
-    if (Math.max(...risk) < 0.05 && rd.past.at(-1) < RADAR_WET) return '';
-    const wet = first === 0 ? rd.past.at(-1) >= RADAR_WET : risk[first-1] >= MAYBE;
-    const clock = i => {
-      const { h, m } = R.radar.plus(rd.time, dt * i);
+    const gap = R.radar.gap(rd, age);
+    if (!gap) return '';
+    const clock = minutes => {
+      const { h, m } = R.radar.plus(rd.time, minutes);
       return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
     };
-    let msg = '';
-    for (let i = first; i < risk.length;) {
-      if (risk[i] >= MAYBE) { i++; continue; }
-      const start = i === first && !wet ? first : i+1;
-      while (i < risk.length && risk[i] < MAYBE) i++;
-      if (i * dt - Math.max(age, start * dt) >= 15) {
-        msg = (start === first ? 'מעכשיו' : 'מ־' + clock(start)) + ' עד ' + clock(i) + ' הסיכוי לגשם נמוך';
-        break;
-      }
-    }
-    return '<div class="departure"><strong>' + (msg || 'לא מסתמנת הפוגה של רבע שעה בסיכון נמוך לגשם') +
+    const msg = gap.from == null ? 'עד ' + clock(gap.limit) + ' אין הפוגה ברורה של רבע שעה' :
+      (gap.now ? 'מעכשיו' : 'מ־' + clock(gap.from)) + ' עד ' + clock(gap.to) + ' הסיכוי לגשם נמוך';
+    return '<div class="departure"><strong>' + msg +
       '</strong><small>הערכת מכ״ם השירות המטאורולוגי מ־' + R.esc(rd.time.slice(11,16)) + ' · באחריות האתר בלבד</small></div>';
   }
 
@@ -815,11 +851,12 @@
 
   function radarBlock(near, open) {
     const Rd = data.radar; if (!Rd) return null;
+    const horizon = R.radar.timing(Rd).minutes;
     const wet = v => v >= RADAR_WET, st = Rd.step, now = Rd.past[Rd.past.length - 1], P = Rd.chance;
     const min = i => (i + 1) * st, pct = p => `${Math.round(p * 10) * 10}%`;
     // the first step from k whose chance is low and stays low for the next step too (a gap of 5 minutes isn't a stop)
     const lowFrom = k => { for (let i = k; i < P.length; i++) if (P[i] < MAYBE && (i + 1 >= P.length || P[i + 1] < MAYBE)) return i; return -1; };
-    const when = (i, verb) => min(i) <= SURE_MIN ? `${verb} בעוד כ-${min(i)} דקות` : `עשוי ${verb.replace(/^צפוי /, '')} בעוד כ-${min(i)} דקות (הערכה גסה)`;
+    const when = (i, verb) => min(i) <= horizon ? `${verb} בעוד כ-${min(i)} דקות` : `עשוי ${verb.replace(/^צפוי /, '')} בעוד כ-${min(i)} דקות (הערכה גסה)`;
     let say;
     if (wet(now)) {
       const e = lowFrom(0);
@@ -831,10 +868,10 @@
       if (s >= 0) {
         const e = lowFrom(s);
         say = (s <= 1 ? 'גשם צפוי להתחיל בדקות הקרובות' : 'גשם ' + when(s, 'צפוי להגיע')) +
-          (e > 0 && min(e) <= 45 ? ` ולהימשך כ-${(e - s) * st} דקות` : '');
+          (e > 0 && min(e) <= horizon ? ` ולהימשך כ-${(e - s) * st} דקות` : '');
       } else if (top >= MAYBE) {
         const m = P.indexOf(top);
-        say = `ייתכן גשם בשעה הקרובה (סיכוי של כ-${pct(top)}, בעוד כ-${min(m)} דקות)`;
+        say = min(m) > horizon ? `ייתכן גשם בשעה הקרובה (סיכוי של עד כ־${pct(top)}, התזמון משוער)` : `ייתכן גשם בשעה הקרובה (סיכוי של כ-${pct(top)}, בעוד כ-${min(m)} דקות)`;
       } else say = top >= 0.05 ? 'לא צפוי גשם בשעה הקרובה, אבל יש גשם באזור' : 'לא צפוי גשם בשעה הקרובה';
     }
     const age = Math.floor((Date.now() - R.radar.utc(Rd.time)) / 60000);
@@ -842,7 +879,8 @@
       const next = P.findIndex((p,i) => min(i) > age && p >= MAYBE);
       const end = R.radar.plus(Rd.time, next < 0 ? P.length * st : min(next));
       const at = String(end.h).padStart(2,'0') + ':' + String(end.m).padStart(2,'0');
-      say = next < 0 ? 'הסיכוי לגשם נמוך עד ' + at : 'ייתכן גשם בסביבות ' + at;
+      say = next < 0 ? 'הסיכוי לגשם נמוך עד ' + at : min(next) > horizon ?
+        'ייתכן גשם בהמשך השעה, התזמון משוער' : 'ייתכן גשם בסביבות ' + at;
     }
     const M = Rd.motion, mv = M && M.kmh >= 5 ? `העננים נעים ${DIRS[Math.round(M.dir / 45) % 8]} בכ-${M.kmh} קמ״ש` : '';
     const past = Rd.past.slice(-7, -1);
@@ -862,7 +900,7 @@
       if (v && (secondHourSource || Rd.spread > 1 || !shown)) rate = 'אם יירד, ' + rate;
       if (v === 0 && shown) rate = '0 מ״מ בנקודה, גשם בסביבה';
       const source = secondHourSource || 'הערכת מכ״ם לפי תנועת הגשם';
-      const note = !secondHourSource && lead > SURE_MIN ? ' · תזמון משוער' : !secondHourSource && Rd.spread > 1 ? ' · עוצמה משוערת במסלולי הגשם' : '';
+      const note = !secondHourSource && lead > horizon ? ' · תזמון משוער' : !secondHourSource && Rd.spread > 1 ? ' · עוצמה משוערת במסלולי הגשם' : '';
       const tip = `${clock(lead)} · ${source}\n${rate} · כ-${pct(p)} סיכוי לגשם${note}`;
       return rainBar(shown, tip, marker(lead), shown ? 0.3 + 0.7 * Math.min(1, p) : null);
     };
@@ -923,7 +961,10 @@
       H2 ? `<span ${at(n)}>${clock(H2.cells.at(-1).lead)}</span>` : ''
     ].join('');
     const caption = covered ? 'הערכת מכ״ם עד ' + radarEnd : age > 20 ? 'המכ״ם לא עדכני' : 'כיסוי המכ״ם חלקי';
-    const timingHint = 'תזמון הגשם לרוב מדויק יותר בדקות הקרובות';
+    const timingHint = age >= horizon ? 'התזמון משוער · כדאי לבדוק שוב בקרוב' :
+      horizon === 15 ? 'תזמון פחות ודאי · בפרט אחרי ' + clock(horizon) :
+      horizon === 45 ? 'תנועה יציבה · התזמון משוער יותר אחרי ' + clock(horizon) :
+      'תזמון הגשם לרוב מדויק יותר בדקות הקרובות';
     const chart = `<div class="radarb">
       <div class="radar-caption">${caption} <small>סריקת השמ״ט ב־${clock(0)}</small></div>
       ${covered ? '<div class="radar-hint">' + timingHint + '</div>' : ''}
@@ -935,11 +976,11 @@
     if (age < st && wet(now)) {
       title = 'יורד גשם עכשיו';
       const stop = lowFrom(0);
-      timing = stop > 1 && min(stop) <= SURE_MIN ? 'צפוי להיפסק בסביבות ' + clock(min(stop)) :
+      timing = stop > 1 && min(stop) <= horizon ? 'צפוי להיפסק בסביבות ' + clock(min(stop)) :
         say.replace(/^יורד גשם, ו?/, '');
     } else if (age < st && !wet(now)) {
       const onset = P.findIndex(p => p >= LIKELY);
-      if (onset >= 0 && min(onset) <= SURE_MIN) {
+      if (onset >= 0 && min(onset) <= horizon) {
         title = onset <= 1 ? 'גשם צפוי בדקות הקרובות' : 'גשם צפוי בעוד כ־' + min(onset) + ' דקות';
         timing = 'לפי המכ״ם · סביב ' + clock(min(onset));
       } else if (now >= 0.05) title = 'ייתכן טפטוף כעת';
@@ -976,7 +1017,7 @@
       return vals.length < 20 ? null : { lead, p: w.length / vals.length, v: w.length ? R.median(w) : 0 };
     });
     if (!models.every(Boolean)) models = null;
-    if (R.radar.longOk(Rd.j) && Rd.area >= 0.15 && (Rd.trend == null || (Rd.trend > 0.67 && Rd.trend < 1.5)) && Rd.fc2.length)
+    if (R.radar.longOk(Rd.j) && R.radar.timing(Rd).minutes > 15 && Rd.area >= 0.15 && (Rd.trend == null || (Rd.trend > 0.67 && Rd.trend < 1.5)) && Rd.fc2.length)
       return { radar: true, models, cells: Rd.fc2.map(c => ({ lead: c.lead, p: c.chance, v: c.v })) };
     return models ? { radar: false, cells: models } : null;
   }
@@ -990,10 +1031,15 @@
       out.push(wet(Rd.hind) ? 'לפני חצי שעה ההערכה צפתה כאן גשם עכשיו, ובפועל יבש. כדאי להתייחס גם להערכה הנוכחית בזהירות.'
         : 'לפני חצי שעה ההערכה צפתה כאן יבש עכשיו, ובפועל יורד גשם. כדאי להתייחס גם להערכה הנוכחית בזהירות.');
     const K = Rd.skill;
-    if (rainy && K && K['30'] != null && K.n >= 6) {
+    if (rainy && K && K['30'] != null && (K.n30 ?? K.n) >= 6) {
       if (K['30'] < K.useful) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ פחות טוב מהרגיל. כדאי לבדוק שוב בעוד רבע שעה.');
       else if (K['30'] >= K.useful + 0.15) out.push('בשעה האחרונה ההערכות לחצי שעה קדימה פגעו בארץ טוב.');
     }
+    if (rainy && R.radar.timing(Rd).windWarning)
+      out.push(Rd.wind.delayed ? 'המכ״ם מזהה שינוי בתנועה. גם הרוח בתחנה סמוכה השתנתה במדידות מלפני חצי שעה עד שעה.' :
+        'הרוח ליד הקרקע השתנתה בתחנה קרובה. תנועת הגשם בגובה עשויה להיות שונה.');
+    if (rainy && Rd.speedChange >= 10)
+      out.push('מהירות תנועת הגשם באזור השתנתה. שעת ההגעה פחות ודאית.');
     if (rainy && Rd.spread >= 1.2)
       out.push('כיוון תנועת הגשם באזור השתנה לאחרונה. לכן קשה יותר להעריך מתי יגיע הגשם ובאיזו עוצמה.');
     if (rainy && Rd.area > 0 && Rd.area < 0.15)
@@ -1436,6 +1482,8 @@
           <h3 class="wc-sum">${headline}</h3>
           ${timing}
           ${later}
+          ${w.today && !radar ? `<div class="radar-missing small" role="status">אין נתוני מכ״ם עדכניים למיקום הזה
+            <button type="button" class="btn ghost sm" data-retry-radar${data.radarPending ? ' disabled' : ''}>${data.radarPending ? 'טוען…' : 'ניסיון חוזר'}</button></div>` : ''}
           ${big.length ? warnBox : ''}
           ${showRadar ? radar.chart : focus?.chart || ''}
           ${current}
@@ -1460,6 +1508,8 @@
         <div class="agree">${dots}<span>${votes}${medTot != null && medTot >= 0.05 ? ` · כ-${R.fmtMM(medTot)} מ״מ` : ''}${calib}${since}</span></div>
           ${wet && headline !== original ? `<p class="vote-note">לפי התחזיות הראשיות · ${original}</p>` : ''}
           ${!wet && avail.length && !avail.some(r => r.partial) ? `<p class="vote-note">${avail.some(r => r.total > 0) ? 'לפחות אחת מהתחזיות הראשיות צופה משקעים מתחת לסף.' : 'כל התחזיות הראשיות מציגות אפס משקעים.'}</p>` : ''}
+          ${intervalEvidence(w,rows,thr)}
+          ${hourlyEvidence(w, stats)}
           ${imsLine}${googleLine}
           <div class="htitle"><b>כל מודל לפי שעה</b><span class="muted small">כל משבצת = מודל אחד${gExt.length ? `. ${gExt.map(x => x.c.id === 'ims' ? 'השמ״מ' : 'גוגל (G)').join(' ו')} ראשונים, ולא נכללים בחציון` : ''}</span></div>
           ${grid}

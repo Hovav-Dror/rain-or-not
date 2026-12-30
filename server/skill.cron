@@ -1,0 +1,4 @@
+# Weather hourly verification. Installed in the collector owner's crontab.
+12 4 * * * cd "$HOME/weather-ims" && flock -n model-skill.lock nice -n 10 python3 -B model_skill.py >> model-skill.log 2>&1
+12 1,7,13,19 * * * cd "$HOME/weather-ims" && WEATHER_CORE=/srv/static/weather/js/core.js flock -n radar-skill.lock nice -n 10 python3 -B radar_skill.py >> radar-skill.log 2>&1
+9 0,6,12,18 * * * cd "$HOME/weather-ims" && flock -n ensemble-archive.lock nice -n 10 python3 -B ensemble_archive.py >> ensemble-archive.log 2>&1

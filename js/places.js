@@ -25,6 +25,13 @@
     const input = R.$('#loc-q'), list = R.$('#loc-list'), cur = R.$('#loc-mini-t');
     const showCur = () => {
       const l = R.state.loc;
+      for (const selector of ['#loc-edit', '#fav-btn', '#home-btn', '#loc-card .settings']) {
+        R.$(selector).hidden = !l;
+      }
+      if (!l) {
+        cur.textContent = 'איפה להציג את התחזית?';
+        return;
+      }
       cur.innerHTML = `<b>${R.esc(l.name)}</b>${l.region ? ' · ' + R.esc(l.region) : ''}`;
     };
     showCur();
@@ -36,7 +43,7 @@
       edit.setAttribute('aria-expanded', String(!c));
       edit.textContent = c ? 'שינוי מקום והגדרות' : 'סגירה';
     };
-    fold(!!R.store.get('seen', false) || !!window.matchMedia?.('(max-width:700px)').matches);
+    fold(!!R.state.loc && (!!R.store.get('seen', false) || !!window.matchMedia?.('(max-width:700px)').matches));
     edit.addEventListener('click', () => {
       const open = card.classList.contains('collapsed');
       fold(!open);
@@ -90,13 +97,16 @@
 
   /* ---------- favourites, home place and "my location" (saved in this browser only) ---------- */
   // Legacy home/last-place records used the display name as the only live-mode marker.
-  R.savedPlace = l => l && (l.live || l.name === 'המיקום שלי') ? { ...l, live: true } : l;
+  R.savedPlace = l => {
+    if (!Number.isFinite(l?.lat) || !Number.isFinite(l.lon) || Math.abs(l.lat) > 90 || Math.abs(l.lon) > 180) return null;
+    return l.live || l.name === 'המיקום שלי' ? { ...l, live: true } : l;
+  };
   R.fixedPlace = l => l.live || l.name === 'המיקום שלי'
     ? { name: l.region || 'מקום שמור', region: '', lat: l.lat, lon: l.lon } : l;
   const same = (a, b) => !!a && !!b && (a.live || b.live ? !!a.live && !!b.live : R.locKey(a) === R.locKey(b));
   const plain = l => l.live ? { name: 'המיקום שלי', live: true, lat: l.lat, lon: l.lon, region: l.region || '' }
     : { name: l.name, region: l.region || '', lat: +l.lat, lon: +l.lon, elevation: l.elevation };
-  R.favs = () => R.store.get('favs', []).map(R.savedPlace);
+  R.favs = () => R.store.get('favs', []).map(R.savedPlace).filter(Boolean);
   R.homeLoc = () => R.savedPlace(R.store.get('home', null));
 
   function initFavs() {
@@ -104,7 +114,7 @@
     const draw = () => {
       const cur = R.state.loc, favs = R.favs(), home = R.homeLoc();
       const isFav = favs.some(f => same(f, cur)), isHome = same(home, cur);
-      const live = !!cur.live && !cur.stale;
+      const live = !!cur?.live && !cur.stale;
       geoBtn.classList.toggle('on', live);
       geoBtn.setAttribute('aria-pressed', live);
       favBtn.textContent = isFav ? '★ במועדפים' : '☆ הוספה למועדפים';
@@ -143,9 +153,22 @@
     });
     const skip = R.$('#skip-location');
     let request = 0, timer;
+    function chooseManually() {
+      reset();
+      R.$('#loc-mini-t').textContent = 'בחרו יישוב לתחזית';
+    }
+    // Typing a town during the first fix is already a choice to search manually.
+    R.$('#loc-q').addEventListener('input', () => {
+      if (!R.state.loc && R.locating) chooseManually();
+    });
     skip.addEventListener('click', () => {
       if (!R.locating) return;
       const l = R.state.loc;
+      if (!l) {
+        chooseManually();
+        R.$('#loc-q').focus();
+        return;
+      }
       R.setLoc(l.live ? { ...l, stale: true, name: 'מיקום אחרון' } : l);
     });
     function reset() {
@@ -163,22 +186,31 @@
       const id = ++request, previous = R.state.loc;
       R.locating = true;
       skip.hidden = false;
-      skip.textContent = 'בלי להמתין · ' + (previous.live ? 'מיקום אחרון ' + (previous.region || '') : previous.name);
+      skip.textContent = !previous ? 'בחירת יישוב ידנית' :
+        'בלי להמתין · ' + (previous.live ? 'מיקום אחרון ' + (previous.region || '') : previous.name);
       box.querySelectorAll('.on').forEach(b => b.classList.remove('on'));
       geoBtn.disabled = true;
       geoBtn.textContent = '📍 מאתר…';
       geoBtn.setAttribute('aria-pressed', 'false');
       geoBtn.classList.remove('on');
-      R.$('#loc-mini-t').textContent = 'מאתר מיקום עדכני…';
-      R.forecast.waitForLocation();
+      R.$('#loc-mini-t').textContent = previous ? 'מאתר מיקום עדכני…' : 'לתחזית מקומית, אפשרו גישה למיקום או חפשו יישוב';
+      if (previous) R.forecast.waitForLocation();
       const fail = err => {
         if (id !== request) return;
+        if (!previous) {
+          reset();
+          const status = R.$('#loc-mini-t');
+          if (!navigator.geolocation) status.textContent = 'המיקום הנוכחי לא זמין בדפדפן הזה. חפשו יישוב לתחזית.';
+          else if (err?.code === 1) status.textContent = 'אין הרשאה למיקום. חפשו יישוב או אפשרו גישה למיקום בדפדפן.';
+          else status.textContent = 'לא התקבל מיקום. חפשו יישוב או נסו שוב דרך ״המיקום שלי״.';
+          return;
+        }
         const fallback = previous.live ? { ...previous, name: 'מיקום אחרון', stale: true } : previous;
         R.setLoc(fallback, force);
         if (!fallback.live) R.$('#loc-mini-t').prepend('מיקום חלופי · ');
         R.toast(err?.code === 1 ? 'אין הרשאה למיקום. מוצג המקום הקודם.' : 'לא התקבל מיקום עדכני. מוצג המקום הקודם.');
       };
-      if (!navigator.geolocation) return fail();
+      if (!navigator.geolocation) { geoBtn.hidden = true; return fail(); }
       timer = setTimeout(fail, 13000);
       try {
         navigator.geolocation.getCurrentPosition(p => {
@@ -199,10 +231,10 @@
     R.locate = locate;
     geoBtn.addEventListener('click', () => locate());
     const resume = () => {
-      if (document.visibilityState === 'visible' && R.state.loc.live) locate();
+      if (document.visibilityState === 'visible' && R.state.loc?.live) locate();
     };
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden' && R.locating && R.state.loc.live) reset();
+      if (document.visibilityState === 'hidden' && R.locating && R.state.loc?.live) reset();
       else resume();
     });
     window.addEventListener('pageshow', e => { if (e.persisted) resume(); });

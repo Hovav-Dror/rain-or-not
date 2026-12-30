@@ -198,11 +198,11 @@ window.R = window.R || {};
   const slot = () => active < MAX_PARALLEL ? (active++, Promise.resolve()) : new Promise(r => waiting.push(r));
   const release = () => { const next = waiting.shift(); if (next) next(); else active--; };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function fetchOnce(url) {
+  async function fetchOnce(url, options) {
     await slot();
     try {
       let res;
-      try { res = await fetch(url); } catch (e) { return { retry: true, err: 'אין חיבור לשרת הנתונים' }; }
+      try { res = await fetch(url, options); } catch (e) { return { retry: true, err: 'אין חיבור לשרת הנתונים' }; }
       let j = null;
       try { j = await res.json(); } catch (e) { /* ignore */ }
       if (res.ok && j && !j.error) return { j };
@@ -212,13 +212,13 @@ window.R = window.R || {};
       return { retry: transient, wait, err };
     } finally { release(); }
   }
-  R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false, context = false } = {}) {
+  R.fetchJSON = async function (url, { ttl = 10 * 60e3, force = false, context = false, noStore = false } = {}) {
     const cache = context ? contexts : mem;
     const hit = cache.get(url);
     if (!force && hit && Date.now() - hit.t < ttl) return hit.p;
     const p = (async () => {
       for (let i = 0; ; i++) {
-        const r = await fetchOnce(url);
+        const r = await fetchOnce(url, noStore ? { cache: 'no-store' } : undefined);
         if (r.j) return r.j;
         if (!r.retry || i >= RETRIES) throw new Error(r.err);
         await sleep(Math.min(10e3, r.wait * 1e3 || 1000 * 2 ** i) + Math.random() * 300);
@@ -254,6 +254,61 @@ window.R = window.R || {};
   };
   /** UTC Date of local wall-clock hour h on date (Asia/Jerusalem). */
   R.localToUTC = (date, h) => { const k = utcHourEnding(date, h); return k ? new Date(Date.parse(k + ':00:00Z') + 36e5) : null; };
+  // Hourly verification is separate from both the window vote and ensemble probabilities.
+  R.checks = {
+    zone(loc) {
+      if (!Number.isFinite(loc?.lat) || !Number.isFinite(loc?.lon) || loc.lat < 29.4 || loc.lat > 33.5 || loc.lon < 34.2 || loc.lon > 35.95) return null;
+      return loc.lat >= 32.5 ? 'north' : loc.lat < 31.5 ? 'south' : 'center';
+    },
+    async load() {
+      try {
+        const j = await R.fetchJSON(IMS_BASE + 'model-skill.json', {ttl: 1800000});
+        if (j?.threshold === .1 && j.models?.join() === R.CORE_MODELS.map(m => m.fc || m.id).join())
+          return j.groups;
+      } catch { /* optional data on the IMS host */ }
+      return null;
+    },
+    // A mask identifies the individual votes in CORE_MODELS order. Never
+    // substitute an equal-count pattern when a weighted fit was selected.
+    estimate(g, width, threshold, mask) {
+      if (!Number.isInteger(mask) || mask < 0 || mask >= 32) return null;
+      const f = g?.fits?.[width+'-'+threshold];
+      if (!f?.enabled || !['frequency','weighted'].includes(f.method) ||
+          f.pct?.length !== 32 || !/^\d{4}-\d{2}-\d{2}$/.test(f.testTo)) return null;
+      const age = R.daysBetween(f.testTo, R.todayStr()), p = f.pct[mask];
+      if (!(age >= 1 && age <= 3 && Number.isInteger(p) && p >= 0 && p <= 100)) return null;
+      return {p,method:f.method};
+    },
+    interval(groups, loc, w, threshold, rows, now = Date.now()) {
+      const zone = R.checks.zone(loc), width = w.to-w.from;
+      if (!zone || !groups || ![1,3,6,12,24].includes(width) || w.from % width ||
+          rows.length !== 5 || !rows.every((r,i) => r.m?.id === R.CORE_MODELS[i].id &&
+            !r.partial && Number.isFinite(r.total) && r.total >= 0)) return null;
+      const start = R.localToUTC(w.date,w.from), end = R.localToUTC(w.date,w.to);
+      if (!start || !end || end-start !== width*36e5 || start.getTime() <= now) return null;
+      const ahead = (end.getTime()-now)/36e5 - (width-1)/2;
+      const lead = [1,2,3,5].find(d => Math.abs(ahead-24*d) <= 3);
+      if (!lead) return null;
+      const mask = rows.reduce((m,r,i) => Math.round(r.total*1e5)/1e5 >= threshold ? m | (1<<i) : m,0);
+      const estimate = R.checks.estimate(groups[zone+'-'+lead],width,threshold,mask);
+      return estimate && {...estimate,lead,width};
+    },
+    hourly(groups, loc, date, hour, votes, now = Date.now(), mask = null) {
+      const zone = R.checks.zone(loc), end = R.localToUTC(date,hour+1);
+      if (!zone || !end || !groups) return null;
+      const hours = (end.getTime() - now) / 36e5;
+      const lead = [1,2,3,5].find(d => Math.abs(hours - d*24) <= 3);
+      const g = lead && groups[zone+'-'+lead], pair = g?.votes?.[votes];
+      if (!pair || !/^\d{4}-\d{2}-\d{2}$/.test(g.last)) return null;
+      const age = R.daysBetween(g.last, R.todayStr());
+      const [wet,n] = pair;
+      if (!(age >= 1 && age <= 3 && n >= 100 && wet >= 0 && wet <= n && g.days >= 5)) return null;
+      const fit = R.checks.estimate(g,1,.1,mask);
+      // Legacy reports lack a holdout. Their frequencies are descriptive only.
+      const adjusted = fit?.p ?? null;
+      return {votes, n, lead, zone, observed:Math.round(100*wet/n), adjusted, method:fit?.method};
+    }
+  };
   R.ims = {
     /** Nearest IMS rain gauge within GAUGE_KM, with an hourly series in the site's convention, or null. */
     async gauge(loc, recent = false) {
@@ -319,9 +374,9 @@ window.R = window.R || {};
   const merc = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
   R.radar = {
     /** now.json while it is fresh (newest frame at most 30 minutes old), else null. */
-    async load() {
+    async load(force = false) {
       try {
-        const j = await R.fetchJSON(IMS_BASE + 'radar/now.json', { ttl: 4 * 60e3 });
+        const j = await R.fetchJSON(IMS_BASE + 'radar/now.json', { ttl: 4 * 60e3, force, noStore: true });
         if (!j || j.status !== 'ok' || !j.past || !j.past.length) return null;
         return Date.now() - R.radar.utc(j.time) > 30 * 6e4 ? null : j;
       } catch (e) { return null; }  // no radar on this host, or not collected yet
@@ -382,12 +437,57 @@ window.R = window.R || {};
       const adjustment = Math.max(0, Math.min(0.5, (95 - consistency) * 0.03));
       return 1 + adjustment * (hour == null ? 0.5 : 1);
     },
+    // Wind at the surface can flag timing uncertainty. It does not steer the rain.
+    localWind(j, loc) {
+      const issued = Date.parse(j.issued);
+      if (!Number.isFinite(issued) || !Array.isArray(j.winds)) return null;
+      const candidates = j.winds.filter(w => Number.isFinite(w.turn) && Number.isFinite(w.change) &&
+        issued >= w.at * 1000 && issued - w.at * 1000 <= 60 * 60000);
+      const recent = nearest(candidates.filter(w => issued - w.at*1000 <= 30*60000), loc);
+      if (recent && recent.km <= GAUGE_KM) return recent.s;
+      const n = nearest(candidates, loc);
+      return n && n.km <= GAUGE_KM ? {...n.s, delayed:true} : null;
+    },
+    timing(rd) {
+      const k = rd.skill, wind = rd.wind;
+      const checked = lead => k && (k['n' + lead] ?? k.n) >= 6 && Number.isFinite(k[lead]) && Number.isFinite(k.useful);
+      const variableWind = !!wind && (wind.turn >= 30 || wind.change >= 10 || wind.sigma >= 30);
+      const windWarning = variableWind && (!wind.delayed || rd.spread > 1 || rd.speedChange >= 5);
+      const changing = rd.trend != null && (rd.trend >= 1.5 || rd.trend <= 0.67);
+      const scattered = rd.area > 0 && rd.area < 0.15;
+      const weak = checked(30) && k[30] < k.useful;
+      const cautious = weak || scattered || changing || rd.spread >= 1.2 || rd.speedChange >= 10 || windWarning;
+      const steady = rd.consistency >= 95 && rd.speedChange != null && rd.speedChange < 10 &&
+        rd.area >= .15 && rd.trend != null && checked(30) && checked(45) && k[45] >= k.useful;
+      return { minutes: cautious ? 15 : steady ? 45 : 30, variableWind, windWarning, changing, scattered, weak };
+    },
+    // Same scan-relative interval for the live recommendation and nightly replay.
+    gap(rd, age) {
+      const dt = rd?.step, risk = rd?.chance;
+      if (dt !== 5 || risk?.length !== 12 || !(age >= -1 && age <= 20) ||
+          !risk.every(p => Number.isFinite(p) && p >= 0 && p <= 1) ||
+          !Number.isFinite(rd.past?.at(-1))) return null;
+      if (rd.j?.fc && (rd.j.fc.length !== 12 || rd.j.fc.some((f,i) =>
+        !f?.t || R.radar.utc(f.t) !== R.radar.utc(rd.time) + (i+1)*300000))) return null;
+      if (Math.max(...risk) < .05 && rd.past.at(-1) < .2) return null;
+      const first = Math.max(0, Math.floor(age/dt));
+      const wet = first === 0 ? rd.past.at(-1) >= .2 : risk[first-1] >= .25;
+      const limit = R.radar.timing(rd).minutes === 15 ? 6 : 12;
+      for (let i = first; i < limit;) {
+        if (risk[i] >= .25) { i++; continue; }
+        const start = i === first && !wet ? first : i+1;
+        while (i < limit && risk[i] < .25) i++;
+        const from = Math.max(age, start*dt);
+        if (i*dt-from >= 15) return { from, to: i*dt, now: start === first };
+      }
+      return { from: null, to: null, limit: limit*dt };
+    },
     /** the radar at one place: {time, step, j (now.json), past: [mm/h, ... newest], fc: [mm/h at +5 .. +60 min],
      *  chance: [share of wet cells within reach(lead), 0..1], area: share of wet cells within 25 km now,
      *  trend: wet cells of the rain coming here now / 30 minutes ago (null when too little), hind: what the forecast
      *  made 30 minutes ago said for now here (mm/h or null), motion, skill} or null */
-    async at(loc, wetMin = 0.2) {
-      const j = await R.radar.load(); if (!j) return null;
+    async at(loc, wetMin = 0.2, force = false) {
+      const j = await R.radar.load(force); if (!j) return null;
       const { lat, lon } = loc, pt = f => R.radar.point(j, f, lat, lon);
       if (R.radar.cell(j.grid, lat, lon) < 0) return null;
       const wl = j.levels.findIndex(m => m >= wetMin) + 1;            // the first level that counts as wet
@@ -420,16 +520,20 @@ window.R = window.R || {};
         const dy = -d * Math.cos(a) / 111.2, dx = -d * Math.sin(a) / (111.2 * Math.cos(lat * Math.PI / 180));
         return R.radar.disc(j, f, lat + dy, lon + dx, 30).filter(v => v >= wl).length;
       };
-      const old = j.past.length > 6 ? j.past[j.past.length - 7] : null;
+      const old = j.time && j.past.length > 6 ? j.past.find(f => f.t && R.radar.utc(f.t) === R.radar.utc(j.time) - 30 * 60000) : null;
       if (old) { const a = back(30, now), b = back(60, old); if (Math.max(a, b) >= 15) trend = (a + 1) / (b + 1); }
       const hind = j.hind ? pt(j.hind) : null;
-      return { time: j.time, step: j.step, j, past: j.past.map(pt), spread, fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
+      const [y, x] = R.radar.rc(j.grid, lat, lon).map(v => Math.round(v / (j.stability?.spacing || 1)));
+      const speedChange = j.stability?.speedChange?.[y]?.[x] ?? null;
+      const consistency = j.stability?.rows?.[y]?.[x]?.[0] ?? null;
+      const wind = R.radar.localWind(j, loc);
+      return { time: j.time, step: j.step, j, wind, speedChange, consistency, past: j.past.map(pt), spread, fc, chance, fc2, area, trend, hind, motion: j.motion, skill: j.skill || null };
     },
     /** whether the second hour of the extrapolation is worth showing: the two-hour forecasts did well over the
      *  country in the last hour (at least 6 checks, FSS above the usual bar). The 60-minute score was a poor guide:
      *  in the verification log of 6-10.12.2026 the 90- and 120-minute forecasts lost to persistence whether or not
      *  it passed, and the 120-minute FSS never reached the bar, so this stays off until the radar earns it. */
-    longOk: j => !!(j && j.fc2 && j.fc2.length && j.skill && j.skill.n >= 6 && j.skill['120'] != null && j.skill['120'] >= j.skill.useful),
+    longOk: j => !!(j && j.fc2 && j.fc2.length && j.skill && (j.skill.n120 ?? j.skill.n) >= 6 && j.skill['120'] != null && j.skill['120'] >= j.skill.useful),
     /** local wall clock "YYYY-MM-DDTHH:MM" plus minutes -> {date, h, m} (DST shifts ignored) */
     plus(t, min) {
       const d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10), +t.slice(11, 13), +t.slice(14, 16)) + min * 6e4);
@@ -532,7 +636,7 @@ window.R = window.R || {};
   };
 
   /* ---------- shared state ---------- */
-  R.state = { loc: store.get('loc', null) || { name: 'רמת השרון', region: 'מרכז', lat: 32.1461, lon: 34.8394 } };
+  R.state = { loc: store.get('loc', null) };
   R.locKey = loc => loc.lat.toFixed(2) + ',' + loc.lon.toFixed(2);
   const listeners = [];
   R.onLoc = fn => listeners.push(fn);

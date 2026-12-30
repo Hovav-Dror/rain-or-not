@@ -222,9 +222,9 @@ def pair_matches(frames, t):
     return match(coarse(frames[t]), coarse(frames[prev])) if t in frames and prev in frames else []
 
 
-def local_heading(vectors, y, x):
+def local_heading(vectors, y, x, speeds=None):
     """Local unit direction, excluding near-stationary and conflicting echoes. Coarse cells are ~5 km."""
-    sy = sx = total = 0
+    sy = sx = total = distance = 0
     for vy, vx, dy, dx, w in vectors:
         d2 = (vy - y) ** 2 + (vx - x) ** 2
         speed = math.hypot(dy, dx)
@@ -232,9 +232,11 @@ def local_heading(vectors, y, x):
         weight = w * math.exp(-d2 / 72)
         sy += weight * dy / speed
         sx += weight * dx / speed
+        distance += weight * speed
         total += weight
     length = math.hypot(sy, sx)
     if total < 20 or length < 0.65 * total: return None
+    if speeds is not None: speeds.append(distance / total)
     return sy / length, sx / length
 
 
@@ -246,15 +248,19 @@ def stability_grid(pairs, ny, nx):
 
     if not pairs[0] or not pairs[1]: return None
     spacing = 2 * STRIDE
-    rows = []
+    rows, changes = [], []
+    kmh = 2 * (BOX['n']-BOX['s']) * 111.2 / ny * 60 / PAIR
     for y in range(0, ny + spacing, spacing):
-        row = []
+        row, change = [], []
         for x in range(0, nx + spacing, spacing):
-            headings = [local_heading(v, y / 2, x / 2) for v in pairs]
+            speeds = []
+            headings = [local_heading(v, y / 2, x / 2, speeds) for v in pairs]
+            change.append(None if None in headings[:2] else round(abs(speeds[0]-speeds[1])*kmh,1))
             recent = score(headings[:2])
             row.append([recent, score(headings)] if recent is not None else None)
         rows.append(row)
-    return {'spacing': spacing, 'rows': rows}
+        changes.append(change)
+    return {'spacing': spacing, 'rows': rows, 'speedChange': changes}
 
 
 def motion_field(frames, latest=None):
@@ -417,7 +423,17 @@ def run():
                 'fc2': [{'t': local_time(last + dt.timedelta(minutes=L)), 'lead': L, 'd': rle(fc[L // STEP - 1], levels)}
                         for L in range(FC_LEADS * STEP + LONG_STEP, LEADS * STEP + 1, LONG_STEP)],
                 'motion': mot, **{k: v for k, v in extra.items() if v}})
+    try:
+        from rain_archive import wind_at_issue
+        out['winds'] = wind_at_issue(DATA, out['issued'])
+    except Exception as e:
+        print('wind unavailable', repr(e), file=sys.stderr)
     save(f'{DATA}/public/radar/now.json', out)
+    try:
+        from rain_archive import record
+        record(DATA, out)
+    except Exception as e:
+        print('replay failed', repr(e), file=sys.stderr)
     try:
         archive_trial(out)
     except Exception as e:
@@ -547,9 +563,10 @@ def recent_skill(last, minutes=60):
     out = {'n': len(lines), 'wet': round(sum(x['wet'] for x in lines) / len(lines), 3)}
     out['useful'] = round(0.5 + out['wet'] / 2, 3)
     w = VWINS[0]
-    for L in (30, 60, 120):
+    for L in (30, 45, 60, 120):
         es = [x['leads'][str(L)][str(VTHR[0])]['fc'][f'fss{w}'] for x in lines if str(L) in x['leads']]
         b = sum(e[1] for e in es)
+        out['n' + str(L)] = len(es)
         if es and b: out[str(L)] = round(1 - sum(e[0] for e in es) / b, 3)
     return out
 
