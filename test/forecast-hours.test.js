@@ -163,6 +163,8 @@ R.ims.gauge = async () => ({
   const comparison = await visitAt(8, 5);
   assert.equal(comparison.match(/class="prior"/g).length, 3);
   assert.match(comparison, /טמפ׳.*מורגש.*גשם<br>במ״מ.*סיכוי<br>לגשם/);
+  assert.match(comparison, /temp-col.*feel-col.*mm-col.*prob-col/);
+  assert.match(comparison, /<td class="tmp">.*?<\/td><td class="feels">/);
   assert.match(comparison, /saved-chance" rowspan="2">–<.*>9°<.*>0<.*שמ״ט <bdi>אתמול 23:20/);
   assert.match(comparison, /06:00.*>0%<.*שמ״ט <bdi>05:10/);
   assert.match(comparison, /07:00.*>3\.0<.*>100%<.*>17°<.*>2\.0<.*האתר <bdi>06:40/);
@@ -171,6 +173,8 @@ R.ims.gauge = async () => ({
   R.state.loc = {name:'חיפה',lat:32.8,lon:35};
   const otherPlace = await visitAt(8, 15);
   assert.match(otherPlace, /סיכוי<br>לגשם.*גשם<br>במ״מ.*טמפ׳.*מורגש/);
+  assert.match(otherPlace, /prob-col.*mm-col.*temp-col.*feel-col/);
+  assert.match(otherPlace, /<tr class="prior"><td class="amount">.*?<td class="tmp">.*?<td class="feels">.*?<td class="origin">/);
   const nextHours = out.innerHTML.split('<details class="earlier">')[1].split('</details>')[1];
   assert.match(nextHours, /prob-col.*mm-col.*temp-col.*google-col.*wind-col/);
   assert.match(nextHours, /אופייני.*טמפ׳.*גוגל.*רוח/);

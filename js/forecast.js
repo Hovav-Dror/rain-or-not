@@ -387,7 +387,8 @@
 
   // Keep the comparison columns together, before any provider-specific forecast.
   function hourColumns(past, dry = false, google = false) {
-    const chance = '<col class="prob-col">', amount = '<col class="mm-col">', temp = '<col class="temp-col">';
+    const chance = '<col class="prob-col">', amount = '<col class="mm-col">';
+    const temp = '<col class="temp-col">' + (past ? '<col class="feel-col">' : '');
     return '<colgroup class="hour-cols"><col class="time-col"><col class="icon-col">' +
       (dry ? temp + amount + chance : chance + amount + temp) +
       (past ? '<col>' : (google ? '<col class="google-col">' : '') + '<col class="wind-col"><col>') + '</colgroup>';
@@ -424,8 +425,8 @@
       const chance = `<td class="saved-chance"${span}>${rainChance(p)}</td>`;
       const values = (amount, temperature, feels, level) => {
         const amountCell = `<td class="amount"><b class="c-${R.iClass(level)}">${amount}</b></td>`;
-        const tempCell = `<td class="tmp"><bdi dir="ltr">${temperature}</bdi>` +
-          (feels === '–' ? '' : ` <small class="muted">(<bdi dir="ltr">${feels}</bdi>)</small>`) + '</td>';
+        const tempCell = `<td class="tmp"><bdi dir="ltr">${temperature}</bdi></td>` +
+          `<td class="feels"><bdi dir="ltr">${feels}</bdi></td>`;
         return dry ? tempCell + amountCell : amountCell + tempCell;
       };
       body += `<tr><th${span}>${R.hh(h)}</th><td class="wxc"${span}>${icon}</td>${dry ? '' : chance}` +
@@ -442,7 +443,7 @@
       estimated && '≈ הערכת מודלים'].filter(Boolean).join(' · ');
     const comparison = site || ims ? '<p class="prior-key">הסמל לפי המדידה. הסיכוי לגשם והשורה השנייה לפי התחזית שנשמרה עד 3 שעות מראש.</p>' :
       observed ? '<p class="muted small plegend">אין תחזית שמורה להשוואה בשעות האלה.</p>' : '';
-    const chanceHeading = '<th>סיכוי<br>לגשם</th>', amountHeading = '<th>גשם<br>במ״מ</th>', tempHeading = '<th>טמפ׳<br><small>(מורגש)</small></th>';
+    const chanceHeading = '<th>סיכוי<br>לגשם</th>', amountHeading = '<th>גשם<br>במ״מ</th>', tempHeading = '<th>טמפ׳</th><th>מורגש</th>';
     const headings = dry ? tempHeading + amountHeading + chanceHeading : chanceHeading + amountHeading + tempHeading;
     return `<details class="earlier"${open ? ' open' : ''}><summary><span>שעות קודמות</span></summary>
       <p class="muted small plegend">${note}</p>${comparison}
