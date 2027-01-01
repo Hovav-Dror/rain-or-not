@@ -1519,7 +1519,7 @@
           <h3 class="wc-sum">${headline}</h3>
           ${timing}
           ${later}
-          ${w.today && !radar ? `<div class="radar-missing small" role="status">אין נתוני מכ״ם עדכניים למיקום הזה
+          ${w.today && !radar ? `<div class="radar-missing small" role="status">אין נתוני מכ״ם עדכניים
             <button type="button" class="btn ghost sm" data-retry-radar${data.radarPending ? ' disabled' : ''}>${data.radarPending ? 'טוען…' : 'ניסיון חוזר'}</button></div>` : ''}
           ${big.length ? warnBox : ''}
           ${showRadar ? radar.chart : focus?.chart || ''}

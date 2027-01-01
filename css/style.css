@@ -735,6 +735,9 @@ svg.wx{display:block;flex:none}
 .timing{font-weight:600;font-size:16px;color:#b9ddff}
 .timing+.outlook{padding-block:4px;border-block:1px solid var(--line);color:var(--ink);font-size:14px}
 @media(max-width:370px){
+  .day-focus{margin-top:4px;padding-block:5px}
+  .focus-options{margin-bottom:0}
+  .focus-bars{margin-top:2px}
   .loc-mini{gap:4px}
   .loc-mini>span{font-size:13px}
   #loc-edit{font-size:12px;padding-inline:7px}
