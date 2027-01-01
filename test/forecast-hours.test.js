@@ -13,7 +13,8 @@ const earlierPanel = {
   addEventListener(type, fn) { this[type] = fn; }
 };
 const out = { querySelector: () => null, querySelectorAll: selector => selector === '.earlier' ? [earlierPanel] : [] };
-R.$ = selector => selector === '#fc-out' ? out : {};
+const days = {};
+R.$ = selector => selector === '#fc-out' ? out : selector === '#fc-days' ? days : {};
 R.todayStr = () => '2026-12-19';
 R.nowHour = () => 8;
 const time = Array.from({ length: 49 }, (_, i) => R.hourKey(R.addDays(R.todayStr(), Math.floor(i / 24)), i % 24));
@@ -185,6 +186,36 @@ R.ims.gauge = async () => ({
   const estimated = await visitAt(8, 25);
   assert.match(estimated, /≈/);
   assert.doesNotMatch(estimated, /class="prior"|>65%</);
+  // Station readings replace the current forecast, but tomorrow belongs only to the rolling chart.
+  R.ims.forecast = R.google.forecast = async () => null;
+  hourly.precipitation.fill(0);
+  hourly.temperature_2m.fill(17);
+  hourly.temperature_2m[24] = 22;
+  hourly.apparent_temperature.fill(15);
+  hourly.wind_gusts_10m.fill(10);
+  const now = { t:18, f:16, at:'2026-12-19 13:10' };
+  R.ims.gauge = async () => ({st:{he:'בדיקה'}, km:1, now, ser:empty,
+    tser:{get:(_,h) => h === 6 ? 9 : null}});
+  await visitAt(13, 16);
+  const bars = key => out.innerHTML.split('data-series="' + key + '"')[1]?.split('</div>')[0];
+  assert.match(days.innerHTML.split('</button>')[0], /18°\/9°/);
+  assert.match(out.innerHTML, /עכשיו 18°.*מורגש 16°/s);
+  assert.match(out.innerHTML, /עד חצות.*17°–18°/);
+  assert.match(bars('temp'), /שיא <bdi>22°<.*מחר ב־00:00/);
+  assert.match(bars('temp'), /13:00">18°/);
+  assert.match(bars('feel'), /13:00">16°/);
+  assert.match(out.innerHTML.split('<details class="earlier">')[1].split('</details>')[1], /13:00.*18°.*16°/s);
+  now.at = '2026-12-19 23:10';
+  now.t = 8;
+  now.f = null;
+  await visitAt(23, 15);
+  assert.match(days.innerHTML.split('</button>')[0], /17°\/8°/);
+  for (const key of ['temp','feel','wind']) {
+    assert.deepEqual([...bars(key).matchAll(/<small>(..)<\/small>/g)].map(m => m[1]),
+      ['23','00','01','02','03','04','05','06','07','08','09','10']);
+  }
+  assert.match(bars('temp'), /23:00">8°.*00:00">22°/);
+  assert.match(bars('feel'), /23:00">15°/);
   Date.now = actualNow;
   console.log('Forecast history and dry hours passed');
 })();

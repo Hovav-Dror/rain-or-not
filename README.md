@@ -21,6 +21,15 @@ Static site. Forecast models come from [Open-Meteo](https://open-meteo.com/). Sc
 - Today keeps the rest of the day visible alongside the near-term outlook. The
   overview can show radar, a daily rain strip, temperature, feels-like or gusts.
   Expand the card for measurements, hourly details and model comparisons.
+- Today's high and low combine available hourly station readings, the latest
+  station reading and model medians for missing and future hours. The range
+  below the summary starts now and ends at midnight. The current row and the
+  first temperature bar use the same station values as “now”, with a separate
+  model fallback for each metric. Saved forecasts retain the model values.
+- On dry days, tap טמפרטורה, מורגש or משבי רוח to switch between available
+  series. The chart shows 12 hours starting with the current hour. The peak
+  belongs to that window and can fall tomorrow, even though the daily range
+  and rain totals still end at midnight.
 - Radar leads start at the scan time. A dry headline requires a fresh scan (up to
   20 minutes old), continuous five-minute coverage and no qualifying signal.
   A scan at 10:40 covers through 11:40 even when the page is read at 10:52.

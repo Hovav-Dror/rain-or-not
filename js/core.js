@@ -52,6 +52,7 @@ window.R = window.R || {};
   const HOUR_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: R.TZ, hour: '2-digit', hour12: false });
   const TIME_FMT = new Intl.DateTimeFormat('he-IL', { timeZone: R.TZ, hour: '2-digit', minute: '2-digit', hour12: false });
   const PARTS_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: R.TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+  R.localHour = ms => ({ date: DAY_FMT.format(ms), h: +HOUR_FMT.format(ms) % 24 });
   R.todayStr = () => DAY_FMT.format(new Date());
   R.nowHour = () => +HOUR_FMT.format(new Date()) % 24;
   R.nowTime = () => TIME_FMT.format(new Date());

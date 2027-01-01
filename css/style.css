@@ -700,10 +700,16 @@ svg.wx{display:block;flex:none}
 .current-line{margin-top:6px;font-size:14px}
 .current-line b{font-size:19px}
 .day-focus{margin:9px 0 6px;border-radius:10px;background:var(--bg);padding:9px 12px;font-size:13px}
-.day-focus>div{display:flex;justify-content:space-between;align-items:end;margin-top:5px}
-.day-focus span{display:grid;justify-items:center;gap:2px}
-.day-focus i{width:20px;border-radius:4px 4px 0 0;background:#71bcff}
-.day-focus.heat i{background:#ffab60}
+.focus-options{display:flex;gap:3px;margin-bottom:4px}
+.focus-options button{flex:1;background:var(--panel);color:var(--mute);border:1px solid var(--line2);border-radius:8px;font:inherit;padding:6px 0}
+.focus-options button[aria-pressed=true]{color:var(--ink);border-color:#71bcff;background:var(--panel2)}
+.focus-bars{display:grid;grid-template-columns:repeat(12,1fr);align-items:end;margin-top:5px}
+.focus-bars span{display:grid;justify-items:center;gap:2px}
+.focus-bars .midnight{box-shadow:-1px 0 var(--line2)}
+.focus-bars i{width:min(70%,20px);border-radius:4px 4px 0 0;background:#71bcff}
+[data-series=feel] i{background:#ffab60}
+[data-series=wind] i{background:#67d6c2}
+@media(max-width:420px){.day-focus{padding-inline:6px}.focus-bars{font-size:clamp(10px,3vw,12px)}}
 .day-focus small{color:var(--mute)}
 .wcard>.daystrip,.hourly>.daystrip{margin-block:4px 10px}
 .chip.dchip.on .wx path[stroke="#60a5fa"]{stroke:white}

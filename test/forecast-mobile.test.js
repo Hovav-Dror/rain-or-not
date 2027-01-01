@@ -97,6 +97,15 @@ async function check(browser, width, height) {
       }
       await page.evaluate(() => window.scrollTo(0, 0));
     }
+    if (name === 'dry') {
+      for (const key of ['feel', 'wind', 'temp']) {
+        const button = card.locator('[data-metric="' + key + '"]');
+        await button.click();
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.equal(await card.locator('[data-series]:visible').getAttribute('data-series'), key);
+        assert.equal(await card.locator('.focus-bars:visible i').count(), 12);
+      }
+    }
     if (name === 'stale' || name === 'missing') {
       assert.equal(await card.locator('.radarb').count(), 0);
       assert.ok(await card.locator('[data-retry-radar]').isVisible());
